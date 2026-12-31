@@ -8,16 +8,16 @@ by `cfg(charon)`. Both builds call the same reservation, ordering, admission,
 epoch and graph planning functions. The native adapter still issues the
 atomic instructions. Extraction does not translate C, assembly or driver calls.
 
-The build checks **2,813 theorems** across **27,774 audited declarations**.
+The build checks **2,833 theorems** across **27,888 audited declarations**.
 
-- **Executable value semantics** cover **598/598 production functions**
-  (**828/828** including 230 generated loop definitions and bodies). All 16
+- **Executable value semantics** cover **604/604 production functions**
+  (**836/836** including 232 generated loop definitions and bodies). All 16
   modules under `src/core/` and the native atomic adapter forbid unsafe code.
-- **Control-flow dominance** covers **2,641 distinct MIR bodies** and
-  **34,654 blocks** across
+- **Control-flow dominance** covers **2,656 distinct MIR bodies** and
+  **34,694 blocks** across
   **44/44 production Rust files** under `src/` and `cupti/src/`, including all
   **7 files** in `src/ffi/`. [RuntimeOrder.lean](../verification/Rupti/RuntimeOrder.lean)
-  contains **1,215** kernel-checked `Requires` claims in **1,213** theorems.
+  contains **1,216** kernel-checked `Requires` claims in **1,214** theorems.
   Two theorems each cover two device identity checks. These proofs establish
   call ordering at selected OS, FFI, ioctl, atomic, DMA and CUPTI boundaries
   on x86-64 Linux. Branch polarity outside explicit checks, AArch64-specific
@@ -104,8 +104,9 @@ still returns success for that slot. Only a successful new open with a
 nonzero generation reaches the three-word write. The CUPTI reader installs close
 callbacks only on success. Without `rupti_pm_peaks`, it skips the atomic
 opener and tries the legacy callback. If an atomic provider reports success
-with generation zero, the only subsequent indirect call is the rollback
-close on the same ordinal, before returning `-ENODEV`. A competing open
+with generation zero, it calls legacy close on the same ordinal when
+available and returns `-ENODEV`. A generation-only provider requires
+atomic open and a nonzero generation to close the collector. A competing open
 returns 13 before the reader is copied out. Neither Enable nor GetCounterAvailability adopts it.
 The four generation-bound exports reject zero with `-EINVAL` before
 entering their shared implementations. Drain validates the count and overflow outputs,
@@ -117,10 +118,10 @@ returns `-ENODEV` without dispatching the operation or writing outputs.
 The original exports use zero internally to bypass the comparison.
 
 Inside the generation guard, `auto_close_slot_ops` calls
-`stream_stop_slot_ops` for every owned client before taking the slot.
-A failed stop returns its status and retains the slot for retry, including
-when only mux cleanup remains. The idle drop proof requires an empty
-mux journal. Only an empty slot after close reaches `clear_peaks`.
+`stream_stop_slot_ops` for every owned client. A stop or release failure
+retains the slot for retry. Only a completed release closes the
+descriptors and removes the owned client. The idle drop proof requires
+an empty mux journal. Only an empty slot after close reaches `clear_peaks`.
 
 Enable saves the returned generation and DRAM rate before handle
 publication. With a legacy open, Enable queries peaks separately. Only
@@ -273,11 +274,13 @@ returned count before the reset.
 register validator accepts every broadcast and unicast mux write, every
 metric write for a selected unit, and every periodic setup and stop write.
 The proofs check alignment, four-byte bounds, nonzero masks and masked
-values. `write_window` proves the exclusive ordinary end is
-`0x2000000`. Only GB100/GB110 can additionally select the interval
-`[0x2928500, 0x2928514)`. `gb202_unique_sys` places the combined SYS
-descriptor at `0x263000`. Routing substitutes the PCIe-only packet tag
-when the NVLink prerequisite is absent. [Pma](../verification/Rupti/Proofs/Pma.lean)
+values. The exclusive end is `0x2000000` on every chip.
+`gb202_unique_sys` places SYS at `0x263000` and
+`gb202_initial_matches_periodic` ties both initial SM bases to the
+selected periodic banks. `probe_counter_offsets` proves that profile
+words 4–7 recover the stop registers for bounded input bases.
+The C probe itself is covered by a recording backend test. GB100/GB110 programs PCIe alone at `0x24c000`.
+[Pma](../verification/Rupti/Proofs/Pma.lean)
 checks the combined SM0 word `0x00171d1c`, the L1TEX tail and both
 five-input controls, the three datacenter stall controls, datacenter
 SM control bit 31 and the GH100, GB100 and GB20B peripheral selectors.
@@ -292,12 +295,22 @@ locations within these bounds, including SM versus peripheral units.
 different successfully routed slots. The selector loop counts enabled
 bits in earlier GPCs and in the current GPC to recover the logical group,
 including when the physical mask has holes.
+`topology_rejects_overlapping_groups` carries failed stream bounds
+into the topology check. `invalid_topology_no_io` proves that programming
+and both credit paths return `-22` with unchanged OS state. `separate_pool_bound` proves the 16-credit
+cap and `shared_pool_includes_fbp_sys` bounds the GPC, FBP and SYS
+sum when the router count is the number of GPCs plus two.
 
 `mux_slots_exact` and `pmm_tpc_mux_slot_mask_exact` give the dependent
 slots for each broadcast write and logical TPC group.
 `program_stream_muxes_ops_exact` begins with chip-specific routes.
 `mux_skip_disabled` skips disabled groups and `mux_journal` records
-confirmed or uncertain writes. A rejection removes the dependent routes.
+confirmed or uncertain writes. The first read saves the original
+word before a write. Failed reads skip the write and repeated programming
+preserves the saved word. Cleanup writes the saved bits under the
+original mask. `mux_restore_mask` proves that the masked write restores
+the original bits and preserves all bits outside the mask.
+A rejection removes the dependent routes.
 `mux_clear_reverse` decrements the index before cleanup, clears a bit
 only on success and retains both failed bits and the first error.
 `stream_start_slot_ops_rollback` preserves the original start error
@@ -319,12 +332,13 @@ relates both returned values to the loop starting at slot zero with no
 armed units. All three outcomes preserve the count bound for the next slot.
 
 `pmm_armed_counter_mask_exact` maps the unit mask to the 20 counter slots.
-The empty mask yields zero and `0x1fff` yields `0xffeff`.
-Slot 10 supplies total LTS sectors. The conflicting hit selector
-leaves bit 8 unavailable in single-pass periodic streams. Slot 11
-qualifies NVLink only when the SYS unit in slot 12 armed.
-`supported_exact` fixes the chip masks. Setup intersects the armed
-and supported masks. `stream_start_slot_ops_unsupported` proves
+The empty mask yields zero and `0x1fff` yields `0x66ff`.
+Slot 10 supplies total LTS sectors and slot 12 supplies PCIe alone.
+Slot 11 is unused. L2 hit rate, NVLink and stall percentages remain
+outside the periodic mask pending [#86](https://github.com/eunomia-bpf/rupti/issues/86).
+`supported_exact` fixes the chip limits (`0x66ff` or `0xf7` on GB20B).
+`one_tpc_mask` removes bits 1 and 7 without a second TPC.
+Setup intersects the armed and supported masks. `stream_start_slot_ops_unsupported` proves
 that an unsupported generation-checked request returns `-95` before
 a retained cleanup can write registers. Legacy start supplies zero.
 `pmm_unit_counter_mask_exact` identifies the inputs for each slot.
@@ -454,7 +468,9 @@ follows the zero-mask path through disarm and return without activation.
 `counter_rm_default_page_size` checks the low allocation word `0x2a000000`
 combined with `attr2` in the upper half. The MIR proofs also check
 that `rm_alloc_mem` retries the 128-byte `NV01_MEMORY_SYSTEM` request
-only on status `0x40` or `0x3a`. Both calls use 16-word arrays.
+only on status `0x40` or `0x3a` with a recognized kernel driver branch
+below 545. `counter_rm_prefix_requires_old_branch` checks that the
+branch test precedes the retry. Both calls use 16-word arrays.
 `counter_rm_alloc_storage` bounds the two wire lengths and a full
 128-byte class read. The 120-byte retry covers pre-545 length checks.
 Only success replaces the original status. The default page attribute
@@ -560,7 +576,7 @@ that a clean `(0, 0, false)` read with output capacity clears the tail
 when no snapshot remains. The MIR checks cover the capacity test,
 the nonzero count branch and the guard writes on the early exits.
 The direct collector test
-`auto_open_full_21_metrics_and_pma_dma_stream` observes a late overflow
+`auto_open_and_synthetic_pma_dma_packets` observes a late overflow
 after the final snapshot is flushed and before the next Start.
 The MIR proofs require confirmation on every path from a decoded pass
 to the flush and exclude the flush on failure.
@@ -720,28 +736,29 @@ Blank and comment-only lines are excluded.
 
 | Production source | SLOC |
 | --- | ---: |
-| Verified safe Rust modules (`src/core/`) | 10,264 |
+| Verified safe Rust modules (`src/core/`) | 10,321 |
 | Native atomic adapter (`src/ffi/atomic.rs`) | 113 |
-| Thin C ABI/OS/ioctl boundary & build script (`src/ffi/`, `src/lib.rs`, `build.rs`) | 2,327 |
-| CUPTI layer, wrapper inputs and build script (`cupti/`) | 20,910 |
+| Thin C ABI/OS/ioctl boundary & build script (`src/ffi/`, `src/lib.rs`, `build.rs`) | 2,368 |
+| CUPTI layer, wrapper inputs and build script (`cupti/`) | 20,915 |
 | Public headers | 209 |
-| Total | 33,823 |
+| Total | 33,926 |
 
-The verified core accounts for **30.35%** of production SLOC. The native
-TCB accounts for **23,559 SLOC (69.65%)**, including the 113-line atomic
-adapter and 23,446 SLOC at the FFI/C boundary. The ratio of verified core
-to FFI/C is 0.438. Rust FFI and CUPTI contain
-**1,865** `unsafe` blocks, zero `transmute` uses and a maximum cyclomatic
-complexity of 20. The same method gives 13 for `stream_start_slot_ops`, 18 for `start_attempt_ops`,
+The verified core accounts for **30.42%** of production SLOC. The native
+TCB accounts for **23,605 SLOC (69.58%)**, including the 113-line atomic
+adapter and 23,492 SLOC at the FFI/C boundary. The ratio of verified core
+to FFI/C is 0.439. Rust FFI and CUPTI contain
+**1,866** `unsafe` blocks, zero `transmute` uses and a maximum cyclomatic
+complexity of 20. Counting the core as well gives the same maximum.
+`metric_value` and `metric_control` each score 10. The same method gives 13 for `stream_start_slot_ops`, 18 for `start_attempt_ops`,
 12 for `discard_stream_backlog_ops`, 18 for `prepare_periodic_setup_ops`,
 13 for `activate_periodic_stream_ops`, 4 for `stream_stop_slot_ops` and 4 for `stream_drain_slot_ops`.
-The drain helpers reach 21 in `drain_client_ops`, 16 in
+The drain helpers reach 20 in `drain_client_ops`, 16 in
 `drain_batches_ops` and 13 in `drain_span_ops`. The others score at most 10.
 Register proofs do not determine DRAM byte versus sector scaling. P2-01 requires a live transfer check.
 Both x86-64 CUPTI profiles have **66 bytes** of
 `PT_TLS` and **22,528 bytes** of `.data`.
 
-All 77 standalone OpenRM tests pass. The native suites pass 371/371 C ABI
+All 81 standalone OpenRM tests pass. The native suites pass 371/371 C ABI
 and DMA negative cases and 209/209 negative cases per CUPTI profile. The profiler regressions also exercise
 session rejection across profiles and library reloads, busy Enable and Start,
 busy Stop, Disable and Finalize, DRAM-only plans, collector loss and

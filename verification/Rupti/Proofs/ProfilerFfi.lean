@@ -1,3 +1,4 @@
+import Rupti.Proofs.Rm
 import Rupti.Extraction
 import Rupti.Proofs.RingAtomicFfi
 import Rupti.Proofs.RmGraphFfi
@@ -461,7 +462,9 @@ theorem topology_variant_rejects_zero_gpcs (top : rm_proto.Topology)
   unfold profiler_ops.topology_variant
   apply spec_bind (pma_variant_total top.architecture top.implementation)
   intro o _
-  cases o <;> simp [h0]
+  cases o with
+  | none => simp
+  | some v => cases v <;> simp [pma.stream_topology_valid, pma.bank_capacity, h0]
 
 theorem pre_blackwell_sound (v : pma.Variant) :
     profiler_ops.pre_blackwell v ⦃ b =>
@@ -533,11 +536,8 @@ theorem query_credits_ops_propagates_hard_error (s : ProfLog) (r : profiler_ops.
     (out : Slice U16) (herr : s.poolsRc ≠ 0#i32)
     (hsup : s.poolsRc ≠ (-95)#i32 ∧ s.poolsRc ≠ (-25)#i32 ∧ s.poolsRc ≠ 86#i32 ∧ s.poolsRc ≠ 36#i32) :
     profiler_ops.query_credits_ops profLogInst s r out ⦃ res => res = (s.poolsRc, s, out) ⦄ := by
-  unfold profiler_ops.query_credits_ops
-  simp only [profLogInst, bind_ok]
-  have hne : s.poolsRc.val ≠ 0 := i32_val_ne_zero herr
-  change (if s.poolsRc = 0#i32 then _ else _) ⦃ _ ⦄
-  rw [ite_eq_right_of_eq_false _ _ (eq_false herr)]
+  unfold profiler_ops.query_credits_ops profiler_ops.mapped_credits_ops
+  simp [profLogInst, i32_val_ne_zero herr]
   apply spec_bind (unsupported_rc_sound s.poolsRc)
   intro b hb
   have hbf : b = false := by
@@ -571,5 +571,38 @@ theorem release_domains_ops_rejects_legacy {O : Type} (inst : profiler_ops.Profi
   rintro ⟨g,t,a⟩
   unfold profiler_ops.release_domains_ops pma.initial_domains pma.pmm_domains
   simp [core.option.Option.Insts.CoreOpsTry_traitTry.branch, core.option.Option.Insts.CoreOpsTry_traitTryTOptionInfallible.branch, core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual, core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionInfallible.from_residual]
+
+theorem topology_rejects_overlapping_groups (top : rm_proto.Topology) (v : pma.Variant)
+    (variant : pma.variant top.architecture top.implementation = ok (.Some v))
+    (invalid : pma.stream_topology_valid v top.gpcs top.max_tpc = ok false) :
+    profiler_ops.topology_variant top = ok ((-22)#i32, .None) := by
+  simp [profiler_ops.topology_variant, variant, invalid]
+
+theorem invalid_topology_no_io {O : Type} (inst : profiler_ops.ProfilerOs O)
+    (os : O) (r : profiler_ops.RmIds) (profile : pma.ChipProfile)
+    (top : rm_proto.Topology) (v : pma.Variant) (channel : U32)
+    (variant : pma.variant top.architecture top.implementation = ok (.Some v))
+    (invalid : pma.stream_topology_valid v top.gpcs top.max_tpc = ok false) :
+    profiler_ops.pm_program_ops inst os r profile top = ok (((-22)#i32, .None), os) ∧
+    profiler_ops.pm_topology_credits_ops inst os r channel top = ok ((-22)#i32, os) ∧
+    profiler_ops.set_stream_credits_ops inst os r channel top = ok ((-22)#i32, os) := by
+  have rejected := topology_rejects_overlapping_groups top v variant invalid
+  simp [profiler_ops.pm_program_ops, profiler_ops.pm_topology_credits_ops,
+    profiler_ops.set_stream_credits_ops, rejected, CoreModels.core.option.Option.is_none,
+    CoreModels.core.option.Option.is_some]
+
+theorem separate_pool_bound (cap : U16) :
+    profiler_ops.extra_share cap ⦃ r => r.val = min 16 cap.val ⦄ := by
+  unfold profiler_ops.extra_share
+  step*
+
+theorem shared_pool_includes_fbp_sys (total routers : U32) (n : Nat)
+    (hr : routers.val = n + 2) :
+    rm_proto.credit_share total routers ⦃ r =>
+      ∀ f s : Nat, f ≤ r.val → s ≤ r.val → r.val * n + f + s ≤ total.val ⦄ := by
+  apply spec_mono (RmProof.pool_budget total routers)
+  rintro r ⟨_, bound, _⟩ f s hf hs
+  rw [hr, Nat.mul_add, Nat.mul_two] at bound
+  omega
 
 end ProfilerFfiProof

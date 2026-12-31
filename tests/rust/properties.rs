@@ -444,7 +444,7 @@ fn pma_extra_and_periodic_stream_contract() {
         }
         assert!(pm_periodic_stop_write(v, 2).is_none());
 
-        // Unit muxes, per-GPC/TPC unicast muxes, and all 13 metric stream PMM units must validate.
+        // Unit muxes, per-GPC/TPC unicast muxes, and all defined metric stream PMM units must validate.
 
         let mut ui = 0;
         while let Some((off, val, mask)) = pmm_unit_mux_write(v, ui) {
@@ -460,7 +460,7 @@ fn pma_extra_and_periodic_stream_contract() {
         }
         let expected_mux = match v {
             Variant::Gb20b => 4,
-            Variant::Gb100 => 10,
+            Variant::Gb100 => 6,
             Variant::Hopper => 6,
             Variant::Gb202 => 6,
             _ => 7,
@@ -2986,7 +2986,7 @@ fn cpol_watchbus_and_mux_fields() {
         assert_eq!(word(9, 0x551, 21), 0x1918_1716);
         assert_eq!(word(10, 0x552, 21), 0x1c);
         let sys = match v {
-            Gb100 => 0x3646_1617,
+            Gb100 => 0x1617,
             Hopper => 0x3938,
             Gb202 => 0x5958,
             _ => 0,
@@ -3019,19 +3019,8 @@ fn cpol_watchbus_and_mux_fields() {
             _ => Some((0x879e0, 0x80000000, 0x80003fff)),
         };
         assert_eq!(pmm_unit_mux_write(v, 5), pcie);
-        for (i, op) in [
-            (0x2928500, 0x80000000, 0x80000000),
-            (0x2928510, 0, 0xff),
-            (0x2928500, 0x10000000, 0x10000000),
-            (0x2928504, 0, 0xff),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            assert_eq!(
-                pmm_unit_mux_write(v, i as u32 + 6),
-                matches!(v, Gb100).then_some(op)
-            );
+        for i in 6..10 {
+            assert_eq!(pmm_unit_mux_write(v, i), None);
         }
         assert_eq!(
             pmm_unit_mux_write(v, if matches!(v, Gb20b) { 3 } else { 4 }),
@@ -3056,10 +3045,7 @@ fn stream_write_windows() {
                 mask: 1,
                 ..Default::default()
             };
-            assert_eq!(
-                valid(&profile_for(v, offset), &op),
-                matches!(v, Gb100) && (0x2928500..0x2928514).contains(&offset)
-            );
+            assert!(!valid(&profile_for(v, offset), &op));
         }
     }
 }

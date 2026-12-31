@@ -389,17 +389,17 @@ pub fn initial_domains(v: Variant, gpcs: u32, max: u32, masks: &[u32; 32]) -> Op
         Variant::Hopper | Variant::Gb100 | Variant::Gb202 | Variant::Gb20b
     ) {
         let (g, t, _) = pmm_stream_tpc_slot(gpcs, max, masks, 0)?;
-        a = sm_base_for(v, g, t, 0, 1, max)?;
-        b = sm_base_for(v, g, t, 1, 1, max)?;
+        a = pmm_stream_unit(v, g, t, 0)?.0;
+        b = pmm_stream_unit(v, g, t, 1)?.0;
     }
     Some([a, b, fbp, sys])
 }
 
-/// SM0, SM1, FBP and SYS (GPC on GB202) PMM units.
+/// SM0, SM1, FBP and SYS PMM units.
 pub fn pmm_domains(v: Variant) -> Option<[u32; 4]> {
     match v {
         Variant::Legacy => None,
-        Variant::Gb202 => Some([0x200800, 0x200a00, 0x180400, 0x200000]),
+        Variant::Gb202 => Some([0x200800, 0x201800, 0x180400, 0x263000]),
         Variant::Gb100 => Some([0x180a00, 0x181e00, 0x201800, 0x24c000]),
         Variant::Hopper => Some([0x180a00, 0x181c00, 0x200800, 0x260000]),
         Variant::Volta
@@ -767,8 +767,7 @@ pub fn peak_warps(v: Variant, sm_count: u32) -> u32 {
 }
 
 /// Fifteen additional aligned PMM counter registers extending the five basic
-/// counters across SM0, SM1, FBP and SYS domains so built-in auto-open covers
-/// all 21 CUPTI PM Sampling metrics on Volta through Blackwell.
+/// counters for register snapshots. Periodic support is reported separately.
 pub fn pmm_extra_registers(v: Variant) -> Option<[u32; 15]> {
     pmm_extra_registers_at(pmm_domains(v)?)
 }
@@ -929,7 +928,6 @@ pub fn pmm_unit_mux_slot_mask(i: u32) -> u32 {
         2 | 4 => 1 << 10,
         3 => 1 << 9,
         5 => 1 << 12,
-        6..=9 => 1 << 11,
         _ => 0,
     }
 }
@@ -978,10 +976,6 @@ pub fn pmm_unit_mux_write(v: Variant, i: u32) -> Option<(u32, u32, u32)> {
             3 => Some((0x9a01e0, 0x561, 0x1ff1)),
             4 => Some((0x1c6378, 0, 0xfe0)),
             5 => Some((0xe6e0b4, 0x108, 0x17f)),
-            6 => Some((0x2928500, 0x8000_0000, 0x8000_0000)),
-            7 => Some((0x2928510, 0, 0xff)),
-            8 => Some((0x2928500, 0x1000_0000, 0x1000_0000)),
-            9 => Some((0x2928504, 0, 0xff)),
             _ => None,
         },
         Variant::Hopper => match i {
@@ -1014,24 +1008,33 @@ pub fn pmm_unit_mux_write(v: Variant, i: u32) -> Option<(u32, u32, u32)> {
     }
 }
 
-/// Periodic plans have a single LTS selector. Slot 8 needs another pass.
-/// GH100's two NVLink units are outside the programmed SYS route.
+/// Single-pass periodic sampling excludes L2 hits, separate NVLink units
+/// and stalls without complete passes and matching active warps (#86).
 pub fn pmm_supported_counter_mask(v: Variant) -> u32 {
     match v {
-        Variant::Gb100 => 0xffeff,
-        Variant::Hopper | Variant::Gb202 | Variant::Ada => 0xfe6ff,
-        Variant::Gb20b => 0xf80f7,
+        Variant::Gb100 | Variant::Hopper | Variant::Gb202 | Variant::Ada => 0x66ff,
+        Variant::Gb20b => 0xf7,
         _ => 0,
     }
 }
 
-/// Slot 11 qualifies NVLink in the shared GB100 SYS packet (slot 12).
-pub fn stream_routes(v: Variant, required: u32) -> u32 {
+/// Only groups 0 and 1 supply complete single-pass counters.
+pub fn stream_routes(v: Variant, _required: u32) -> u32 {
     match v {
-        Variant::Gb20b => 0x5ff,
-        Variant::Gb100 if required == 0 || required & 0x1800 != 0 => 0x1fff,
-        _ => 0x17ff,
+        Variant::Gb20b => 0x40f,
+        _ => 0x160f,
     }
+}
+
+pub fn topology_counter_mask(v: Variant, gpcs: u32, max: u32, masks: &[u32; 32]) -> u32 {
+    let mut units = stream_routes(v, 0);
+    if pmm_stream_tpc_slot(gpcs, max, masks, 0).is_none() {
+        units &= !pmm_tpc_mux_slot_mask(0);
+    }
+    if pmm_stream_tpc_slot(gpcs, max, masks, 1).is_none() {
+        units &= !pmm_tpc_mux_slot_mask(1);
+    }
+    pmm_supported_counter_mask(v) & pmm_armed_counter_mask(units)
 }
 
 /// CPOL SM_PM_CTRL fields for one metric. Inactive bytes carry 0x80.
@@ -1059,10 +1062,8 @@ pub fn sm_mux(v: Variant, profile: u32) -> u32 {
     }
 }
 
-/// Per-TPC unicast `SM_PM_CTRL` writes across any GPC so six active logical
-/// TPCs (spilling onto GPC 1+ on SKUs with fewer than 6 TPCs per GPC)
-/// simultaneously drive warps/instructions/L1, Tensor Core active cycles, and
-/// all five warp stall groups in a single autonomous PMA DMA pass.
+/// Per-TPC unicast SM_PM_CTRL profiles. Only groups 0 and 1 are
+/// enabled by the single-pass collector. Stall profiles require replay.
 /// On Blackwell (`GB100`/`GB202`/`GB20b`), `0x0050_4304 + gpc * 0x10000` is
 /// the GPC-wide TPC broadcast register; unicast logical TPC `t` is addressed
 /// at `0x0050_5304 + gpc * 0x10000 + t * 0x1000`.
@@ -1139,7 +1140,7 @@ pub fn pmm_stream_tpc_slot(
     None
 }
 
-/// Physical PMM descriptors. Slot 11 is a routing dependency only.
+/// Physical PMM descriptors. Slot 11 is reserved. Slot 12 carries PCIe only.
 pub fn pmm_stream_unit(v: Variant, gpc: u32, local_tpc: u32, slot: u32) -> Option<(u32, u32, u32)> {
     if gpc >= 63 || local_tpc >= 16 {
         return None;
@@ -1173,22 +1174,17 @@ pub fn pmm_stream_unit(v: Variant, gpc: u32, local_tpc: u32, slot: u32) -> Optio
         8 => Some((sm1, 7, 0x3fe)),
         9 => Some((dram, 8, 0x54f)),
         10 => Some((lts, 9, 0x551)),
-        12 => Some((sys, 11, 0x3f4)),
+        12 => Some((sys, 11, 0x3f3)),
         _ => None,
     }
 }
 
-/// Slot 11 is a prerequisite for SYS counters, never a standalone unit.
+/// Count only confirmed units with a working mux route.
 pub fn routed_units(armed: u32, muxes: u32) -> u32 {
-    if armed & 0x1000 != 0 {
-        armed | (muxes & 0x800)
-    } else {
-        armed
-    }
+    armed & muxes
 }
 
-/// FullSnapshot slots supplied by the successfully armed PMM stream units.
-/// The SYS unit needs the additional NVLink mux group for counters 11 and 12.
+/// FullSnapshot counters supplied by successfully armed periodic units.
 pub fn pmm_armed_counter_mask(unit_mask: u32) -> u32 {
     let mut counters = 0;
     if unit_mask & 1 != 0 {
@@ -1203,8 +1199,6 @@ pub fn pmm_armed_counter_mask(unit_mask: u32) -> u32 {
     if unit_mask & (1 << 3) != 0 {
         counters |= 1 << 1;
     }
-    // The five stall units occupy consecutive slots 15 through 19.
-    counters |= (unit_mask & 0x1f0) << 11;
     if unit_mask & (1 << 9) != 0 {
         counters |= (1 << 3) | (1 << 9) | (1 << 10);
     }
@@ -1213,40 +1207,21 @@ pub fn pmm_armed_counter_mask(unit_mask: u32) -> u32 {
     }
     if unit_mask & (1 << 12) != 0 {
         counters |= 0x6000;
-        if unit_mask & (1 << 11) != 0 {
-            counters |= 0x1800;
-        }
     }
     counters
 }
 
-/// Counter dependencies including the NVLink prerequisite.
+/// Single-pass counter dependencies.
 pub fn pmm_unit_counter_mask(slot: u32) -> u32 {
     match slot {
         0 => (1 << 0) | (1 << 4) | (1 << 6),
         1 => 1 << 5,
         2 => 1 << 7,
         3 => 1 << 1,
-        4 => 1 << 15,
-        5 => 1 << 16,
-        6 => 1 << 17,
-        7 => 1 << 18,
-        8 => 1 << 19,
         9 => (1 << 3) | (1 << 9) | (1 << 10),
         10 => 1 << 2,
-        11 => 0x1800,
-        12 => (1 << 11) | (1 << 12) | (1 << 13) | (1 << 14),
+        12 => (1 << 13) | (1 << 14),
         _ => 0,
-    }
-}
-
-/// Only a fully routed GB100 SYS packet carries NVLink events.
-pub fn routed_unit(v: Variant, g: u32, t: u32, slot: u32, routes: u32) -> Option<(u32, u32, u32)> {
-    let (base, profile, tag) = pmm_stream_unit(v, g, t, slot)?;
-    if slot == 12 && routes & 0x800 == 0 {
-        Some((base, profile, 0x3f3))
-    } else {
-        Some((base, profile, tag))
     }
 }
 
@@ -1381,10 +1356,9 @@ fn watchbus(v: Variant, profile: u32, tag: u32) -> (u32, u32, u32, u32) {
         8 => (0x1716, 0, 0, 0),
         9 => (0x1918_1716, 0x1c, 0, 0),
         10 => (0x1c, 0, 0, 0),
-        // SYS event order is PCIe read/write followed by NVLink RX/TX.
+        // Only PCIe belongs to this unit. NVLink RX/TX use separate PMMs.
         _ => match v {
-            Variant::Gb100 if tag == 0x3f3 => (0x1617, 0, 0, 0),
-            Variant::Gb100 => (0x3646_1617, 0, 0, 0),
+            Variant::Gb100 => (0x1617, 0, 0, 0),
             Variant::Hopper => (0x3938, 0, 0, 0),
             Variant::Gb20b => (0, 0, 0, 0),
             _ => (0x5958, 0, 0, 0),
@@ -1392,39 +1366,8 @@ fn watchbus(v: Variant, profile: u32, tag: u32) -> (u32, u32, u32, u32) {
     }
 }
 
-fn metric_value(v: Variant, profile: u32, tag: u32, i: u32) -> u32 {
-    let signals = watchbus(v, profile, tag);
-    let nvl = matches!(v, Variant::Gb100) && tag != 0x3f3;
-    let five = matches!(v, Variant::Hopper | Variant::Gb100);
+fn metric_control(profile: u32, five: bool, i: u32) -> u32 {
     match i {
-        0 => 0,
-        1 => 1,
-        2 => 0,
-        3 => 0,
-        4 => 0,
-        5 => 0,
-        6 => 0x100,
-        7 => 0x0800_0000,
-        8 => 0x0a00_0000,
-        9 => match profile {
-            1 | 3 | 4 | 8 | 10 | 11 => 0x0200_0000,
-            9 => 0x0600_0000,
-            _ => 0,
-        },
-        10 => match profile {
-            1 | 3 | 8 | 11 => 0x0300_0000,
-            _ => 0,
-        },
-        11 => match profile {
-            1 | 3 => 0x0400_0000,
-            11 if nvl => 0x0400_0000,
-            _ => 0,
-        },
-        12 => match profile {
-            1 | 3 => 0x0500_0000,
-            11 if nvl => 0x0500_0000,
-            _ => 0,
-        },
         13 => match profile {
             0 => 0x0c10_003f,
             1 | 3 | 4 | 8 | 10 | 11 => 0x0008_0001,
@@ -1443,18 +1386,47 @@ fn metric_value(v: Variant, profile: u32, tag: u32, i: u32) -> u32 {
         },
         15 => match profile {
             1 | 3 => 0x0408_0001,
-            11 if nvl => 0x0408_0001,
             5..=7 if five => 0x0c60_001f,
             5..=7 => 0x0c50_000f,
             _ => 0,
         },
         16 => match profile {
             1 | 3 => 0x0608_0001,
-            11 if nvl => 0x0608_0001,
             5..=7 if five => 0,
             5..=7 => 0x0c70_000f,
             _ => 0,
         },
+        _ => 0,
+    }
+}
+
+fn metric_value(v: Variant, profile: u32, tag: u32, i: u32) -> u32 {
+    let signals = watchbus(v, profile, tag);
+    let five = matches!(v, Variant::Hopper | Variant::Gb100);
+    match i {
+        1 => 1,
+        0 | 2..=5 => 0,
+        6 => 0x100,
+        7 => 0x0800_0000,
+        8 => 0x0a00_0000,
+        9 => match profile {
+            1 | 3 | 4 | 8 | 10 | 11 => 0x0200_0000,
+            9 => 0x0600_0000,
+            _ => 0,
+        },
+        10 => match profile {
+            1 | 3 | 8 | 11 => 0x0300_0000,
+            _ => 0,
+        },
+        11 => match profile {
+            1 | 3 => 0x0400_0000,
+            _ => 0,
+        },
+        12 => match profile {
+            1 | 3 => 0x0500_0000,
+            _ => 0,
+        },
+        13..=16 => metric_control(profile, five, i),
         17 => signals.1,
         18 => match profile {
             1 | 3 | 8 | 11 => 0x0000_ff00,
@@ -1463,7 +1435,6 @@ fn metric_value(v: Variant, profile: u32, tag: u32, i: u32) -> u32 {
         19 => signals.2,
         20 => match profile {
             1 | 3 => 0x0000_ff00,
-            11 if nvl => 0x0000_ff00,
             _ => 0,
         },
         21 => signals.0,
@@ -1474,7 +1445,6 @@ fn metric_value(v: Variant, profile: u32, tag: u32, i: u32) -> u32 {
         23 => signals.3,
         24 => match profile {
             1 | 3 => 0x0000_ff00,
-            11 if nvl => 0x0000_ff00,
             _ => 0,
         },
         25 => 2,

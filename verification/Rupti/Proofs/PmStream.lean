@@ -329,23 +329,19 @@ theorem pm_periodic_stop_write_spec (v : Variant) (i : U32) :
   · split <;> simp [global_simps] <;> decide
   · split <;> simp [global_simps] <;> decide
 
-def chipBounds (v : Variant) (off : U32) : ChipProfile :=
-  match v with
-  | .Gb100 => if off ≥ 0x2928500#u32 then ⟨0x2928500#u32, 0#u32, 0x2928514#u32⟩ else counter_ops.BOUNDS
-  | _ => counter_ops.BOUNDS
+def chipBounds (_v : Variant) (_off : U32) : ChipProfile := counter_ops.BOUNDS
 
 theorem profile_for_exact (v : Variant) (off : U32) :
-    counter_ops.profile_for v off = ok (chipBounds v off) := by
-  cases v <;> simp [counter_ops.profile_for, chipBounds]; split <;> rfl
+    counter_ops.profile_for v off = ok (chipBounds v off) := by rfl
 
 theorem write_window (v : Variant) (off : U32) :
     ((chipBounds v off).first.val ≤ off.val ∧ off.val + 4 ≤ (chipBounds v off).write_end.val) ↔
-    off.val + 4 ≤ 0x2000000 ∨ (v = .Gb100 ∧ 0x2928500 ≤ off.val ∧ off.val + 4 ≤ 0x2928514) := by
-  cases v <;> simp [chipBounds, counter_ops.BOUNDS,global_simps]; split <;> simp [global_simps] <;> scalar_tac
+    off.val + 4 ≤ 0x2000000 := by
+  simp [chipBounds, counter_ops.BOUNDS,global_simps]
 
-private abbrev muxOk (v : Variant) (i off val mask : U32) :=
+private abbrev muxOk (_v : Variant) (i off val mask : U32) :=
   i.val < 10 ∧ off.val % 4 = 0 ∧
-  (off.val + 4 ≤ 0x2000000 ∨ (v = .Gb100 ∧ 0x2928500 ≤ off.val ∧ off.val + 4 ≤ 0x2928514)) ∧
+  (off.val + 4 ≤ 0x2000000) ∧
   mask ≠ 0#u32 ∧ (val.bv &&& ~~~mask.bv) = 0#32
 
 theorem pmm_unit_mux_write_spec (v : Variant) (i : U32) :
@@ -611,8 +607,8 @@ private def unitSpec (v : Variant) (gpc local_tpc slot : U32) : Prop :=
         gpc.val < 63 ∧ local_tpc.val < 16 ∧ slot.val < 13 ∧
         base.val % 4 = 0 ∧ base.val + 0x130 ≤ 0x2000000 ∧
         profile.val < 12 ∧ tag.val ≤ 0x0fff ∧
-        (tag.val % 512 = 0x1f4 ↔ slot.val = 12) ∧
-        (v = .Gb202 → tag.val % 512 = 0x1f4 → base.val = 0x263000) ∧
+        (tag.val % 512 = 0x1f3 ↔ slot.val = 12) ∧
+        (v = .Gb202 → tag.val % 512 = 0x1f3 → base.val = 0x263000) ∧
         base.val = unitAddress v (location gpc.val local_tpc.val slot.val) ∧
         slot.val ≠ 11 ⦄
 
@@ -710,8 +706,8 @@ theorem pmm_stream_slot_tpc_spec (slot : U32) :
 -- index on Hopper and Blackwell and the compact local index on Ada.
 def selectedSlot (v : Variant) (groups limit : U32) (masks : Array U32 32#usize)
     (slot base : U32) : Prop :=
-  ∃ g t routes profile tag,
-    routed_unit v g t slot routes = ok (.Some (base,profile,tag)) ∧
+  ∃ g t profile tag,
+    pmm_stream_unit v g t slot = ok (.Some (base,profile,tag)) ∧
     (pmm_stream_slot_tpc slot = ok .None ∨
      ∃ target phys loc, pmm_stream_slot_tpc slot = ok (.Some target) ∧
        pmm_stream_tpc_slot groups limit masks target = ok (.Some (g,phys,loc)) ∧
@@ -729,22 +725,14 @@ private theorem slotLocation (v : Variant) (groups limit : U32) (masks : Array U
     (slot base : U32) (sel : selectedSlot v groups limit masks slot base) :
     ∃ l, inTopology groups.val limit.val l ∧ base.val = unitAddress v l ∧
       slotFor (tpcRank v limit masks) l = slot.val := by
-  obtain ⟨g,t,routes,profile,tag,unit,pick⟩ := sel
+  obtain ⟨g,t,profile,tag,unit,pick⟩ := sel
   have spec := pmm_stream_unit_spec v g t slot
   unfold unitSpec at spec
   obtain ⟨o, ret, facts⟩ := spec_imp_exists spec
-  unfold routed_unit at unit
   rw [ret] at unit
-  cases o with
-  | none =>
-    simp [CoreModels.core.option.Option.Insts.CoreOpsTry_traitTryTOptionInfallible.branch,
-      CoreModels.core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionInfallible.from_residual] at unit
-  | some desc =>
-    obtain ⟨addr,p,k⟩ := desc
-    have eq : addr = base := by
-      simp [CoreModels.core.option.Option.Insts.CoreOpsTry_traitTryTOptionInfallible.branch, lift] at unit
-      split_ifs at unit <;> simp at unit <;> exact unit.1
-    subst addr
+  simp at unit
+  subst o
+  ·
     obtain ⟨_,_,bound,_,_,_,_,_,_,addr,ne⟩ := facts _ _ _ rfl
     refine ⟨location g.val t.val slot.val, ?_⟩
     simp only [addr, true_and]
@@ -812,19 +800,15 @@ private lemma metric_value_total (v : Variant) (profile tag i : U32) :
   unfold metric_value
   apply spec_bind (signals_total v profile tag)
   rintro ⟨a,b,c,d⟩ _
-  apply spec_bind (show (match v with
-    | .Legacy | .Volta | .Turing | .Ampere | .Ga10x | .Ga10b | .Hopper | .Ada | .Gb202 => ok false
-    | .Gb100 => ok true | .Gb20b => ok false : RustM Bool) ⦃ _ => True ⦄ by cases v <;> simp [global_simps])
-  intro hasNvl _
-  apply spec_bind (show (if hasNvl then ok (tag != 1011#u32) else ok false : RustM Bool) ⦃ _ => True ⦄ by cases hasNvl <;> simp [global_simps])
-  intro nvl _
   apply spec_bind (dc_total v)
   intro five _
+  have ctrl : metric_control profile five i ⦃ _ => True ⦄ := by
+    unfold metric_control
+    split <;> first | (solve | simp [global_simps]) | (split <;> (try split_ifs) <;> simp [global_simps])
   split <;> first
     | (solve | simp [global_simps])
-    | (split <;> first
-       | (solve | split_ifs <;> simp [global_simps])
-       | (cases v <;> simp [global_simps]))
+    | (solve | split <;> simp [global_simps])
+    | (split_ifs <;> first | exact ctrl | simp [global_simps])
 
 private lemma metric_offset_bounds (i : U32) :
     (match i with
@@ -896,7 +880,7 @@ def allows (p : ChipProfile) (off val mask : U32) : Prop :=
     ⦃ accepted => accepted = true ⦄
 
 private lemma accepts (v : Variant) (off val mask : U32)
-    (aligned : off.val % 4 = 0) (bound : off.val + 4 ≤ 0x2000000 ∨ (v = .Gb100 ∧ 0x2928500 ≤ off.val ∧ off.val + 4 ≤ 0x2928514))
+    (aligned : off.val % 4 = 0) (bound : off.val + 4 ≤ 0x2000000)
     (nz : mask ≠ 0#u32) (masked : val.bv &&& ~~~mask.bv = 0#32) :
     allows (chipBounds v off) off val mask := by
   unfold allows
@@ -919,8 +903,8 @@ private lemma ordinary (v : Variant) (off val mask : U32)
     (aligned : off.val % 4 = 0) (bound : off.val + 4 ≤ 0x2000000)
     (nz : mask ≠ 0#u32) (masked : val.bv &&& ~~~mask.bv = 0#32) :
     allows (chipBounds v off) off val mask ∧ allows counter_ops.BOUNDS off val mask := by
-  exact ⟨accepts v off val mask aligned (.inl bound) nz masked,
-    accepts .Gb202 off val mask aligned (.inl bound) nz masked⟩
+  exact ⟨accepts v off val mask aligned bound nz masked,
+    accepts .Gb202 off val mask aligned bound nz masked⟩
 
 private lemma full_mask (val : U32) :
     val.bv &&& ~~~CoreModels.core.num.U32.MAX.bv = 0#32 := by
@@ -983,14 +967,14 @@ theorem metric_program_allowed (v : Variant) (g t slot i : U32) :
 
 theorem gb202_unique_sys (g t slot : U32) :
     pmm_stream_unit .Gb202 g t slot ⦃ r => ∀ base profile tag, r = .Some (base,profile,tag) →
-      (tag.val % 512 = PMA_TAG_SYS.val ↔ slot.val = 12) ∧
+      (tag.val % 512 = PMA_TAG_PCIE.val ↔ slot.val = 12) ∧
       (slot.val = 12 → base.val = 0x263000 ∧ base.val ≠ 0x200000) ⦄ := by
   have units := unitsGb202 g t slot
   unfold unitSpec at units
   apply spec_mono units
   intro r h base profile tag hr
   obtain ⟨_,_,_,_,_,_,_,unique,addr,_⟩ := h base profile tag hr
-  rw [PMA_TAG_SYS]
+  rw [PMA_TAG_PCIE]
   refine ⟨unique, fun hs => ?_⟩
   have hb := addr rfl (unique.mpr hs)
   omega

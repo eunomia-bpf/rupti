@@ -29,14 +29,14 @@ to any later revision.
 
 | Check | Result |
 | --- | --- |
-| Lean audit | 2,813 theorems across 27,774 audited declarations |
-| Extracted functions | 598/598 production, 828/828 including 230 loop definitions and bodies |
-| Control flow | 2,641 MIR bodies and 34,654 blocks across 44/44 Rust files, 1,215 `Requires` claims in 1,213 theorems |
-| Production code | 33,823 SLOC, including 10,264 verified core (30.35%) and 23,559 native TCB (69.65%) |
-| Native code | 23,446 FFI/C SLOC (2,327 FFI, 20,910 CUPTI, 209 headers) and 113 atomic adapter SLOC |
-| Rust FFI and CUPTI | 1,865 `unsafe` blocks, zero `transmute` uses, maximum cyclomatic complexity 20 |
-| Stream cyclomatic complexity | 13 for `stream_start_slot_ops`, 18 for `start_attempt_ops` and 12 for `discard_stream_backlog_ops` |
-| Rust tests | 50 collector, 3 CUPTI and 77 standalone OpenRM tests passed. All 6 PM tests also passed in release mode. |
+| Lean audit | 2,833 theorems across 27,888 audited declarations |
+| Extracted functions | 604/604 production, 836/836 including 232 loop definitions and bodies |
+| Control flow | 2,656 MIR bodies and 34,694 blocks across 44/44 Rust files, 1,216 `Requires` claims in 1,214 theorems |
+| Production code | 33,926 SLOC, including 10,321 verified core (30.42%) and 23,605 native TCB (69.58%) |
+| Native code | 23,492 FFI/C SLOC (2,368 FFI, 20,915 CUPTI, 209 headers) and 113 atomic adapter SLOC |
+| Rust FFI and CUPTI | 1,866 `unsafe` blocks, zero `transmute` uses, maximum cyclomatic complexity 20 |
+| Production Rust cyclomatic complexity | Maximum 20, including 10 for `metric_value`, 13 for `stream_start_slot_ops`, 18 for `start_attempt_ops` and 12 for `discard_stream_backlog_ops` |
+| Rust tests | 50 collector, 3 CUPTI and 81 standalone OpenRM tests passed. All 6 PM tests also passed in release mode. |
 | Negative cases | 789/789 passed across 371 C ABI and DMA cases and 209 per CUPTI profile |
 
 ### Periodic counter configuration
@@ -49,24 +49,36 @@ two five-input groups with controls `0x0c10001f` and `0x0c38001f`.
 | Chip | L1TEX words at +0x50, +0x40, +0x48 | LTS total selector | PCIe | NVLink |
 | --- | --- | --- | --- | --- |
 | GH100 | `79787776 7d7c7b7a 00007f7e` | `17e350=1` | `3938` | Excluded |
-| GB100, GB110 | `79787776 7d7c7b7a 00007f7e` | `1c6350=21` | `1617` | `3646` |
+| GB100, GB110 | `79787776 7d7c7b7a 00007f7e` | `1c6350=21` | `1617` | Excluded |
 | GB202 | `89888786 9291908a 00009493` | `17e350=21` | `5958` | Absent |
 | GB20B | `89888786 9291908a 00009493` | `1c6350=21` | Absent | Absent |
 
-The five stall numerators are long scoreboard, wait, barrier, short
-scoreboard and math pipe throttle. GH100 and GB100/GB110 use the pass
-with three five-input groups. The fourth group needs another pass.
-GB202 and GB20B use four groups of four. Long scoreboard keeps the
-`0x86` mux component and omits the separate `0x8b` component.
-These samples cover selected TPCs and partitions. Extra passes and
-device-wide `.sum` scaling remain open in [#86](https://github.com/eunomia-bpf/rupti/issues/86).
+On GB100 and GB110, API 130001 assigns PCIe to unit `0x0c` in domain
+29 (`0x1617`), NVLink RX to unit `0x59` in domain 26 (`0x46`) and TX
+to unit `0x58` in domain 28 (`0x36`). Forcing either NVLink counter
+into domain 29 returns status 8. Only PCIe is programmed at `0x24c000`.
+The images do not establish a disjoint pair of NVLink PMM windows,
+DMA tags and a complete partition aggregate for this collector.
+GH100 also uses separate NVLink units and programs only PCIe at
+`0x260000`. GB20B has no discrete FBPA DRAM route.
 
-GH100 has separate NVLink units with the same signal number. This
-stream programs only PCIe at `0x260000`. GB20B has no discrete FBPA
-DRAM route. All five targets exclude L2 hit rate from periodic sampling
-because the hit selector conflicts with total sectors. DRAM byte versus
-sector scaling still requires a known-size transfer on live hardware
-(P2-01). The configuration comparison establishes register contents
+All five stall percentages need active warps from the same TPCs as
+their numerators. The available denominator comes from TPC group 0
+and the stall signals come from groups 2–5. GH100 and GB100/GB110
+also need a second pass for the fourth five-input group. GB202 and
+GB20B need both `0x86` and `0x8b` mux passes for long scoreboard.
+The periodic collector therefore omits all five percentages (bits
+15–19), NVLink (11–12) and L2 hit rate (8), whose hit selector
+conflicts with total sectors. [#86](https://github.com/eunomia-bpf/rupti/issues/86)
+tracks these and device-wide aggregation. The two-TPC masks are
+`0x66ff` on GH100, GB100/GB110 and GB202 and `0xf7` on GB20B.
+A single TPC removes bits 1 and 7, leaving `0x667d` and `0x75`.
+Start rejects unsupported requests before register writes.
+On GH100, GB100, GB110 and GB202, both `dram__bytes.sum` and
+`dram__sectors.sum` resolve to the same two raw dependencies
+(`0xe42e76f09e2bbb05`, `0x7171b3448135ef04`). The decoder currently
+passes the raw event counts through unchanged. Establishing their
+byte scale still requires a known-size transfer on live hardware (P2-01). The configuration comparison establishes register contents
 only. It provides no new performance or accuracy measurements.
 
 ### Collector regression tests
@@ -75,6 +87,11 @@ The OpenRM mock exercised periodic DMA setup, packet decoding and shutdown
 on GH100 and GB100. It also checked sparse TPC placement and mux rejection
 on GB202, GB20B, GB100 and GH100. These are host tests. The hardware
 measurements below predate the register changes.
+
+The mock also verified nonzero mux restoration, retry after a late
+release failure, low FBP credit capacity and shared credit bounds.
+A recording C backend checked the sparse four-domain GB202 profile
+and two-domain GB20B profile, including cleanup after a failed stop.
 
 On both CUDA profiles, a successful `rupti_pm_stream_start_gen` pinned
 start, stop and drain to matching `_gen` calls until collector teardown
@@ -235,6 +252,10 @@ a mapped PMA buffer. Earlier simulated validation of these paths preceded the li
   The probe selects GPFIFO, compute and usermode classes from the sampled
   device and waits for a GPU semaphore after submitting the method. This
   explicit mode reports queue setup or submission failure to the caller.
+* `target/openrm_probe --pm-counters` uses `rupti_pm_program` to select
+  active banks. The automatic GB20B path reads two counters directly
+  around the workload. Other supported chips use four domains and
+  the elapsed-cycle register. Cleanup stops only programmed domains.
 * `target/openrm_probe --pm-counters START_REG START_VALUE RELEASE_REG RELEASE_VALUE SM TENSOR L2 HBM ELAPSED`
   uses SMPC and the CUDA workload. Supply the PMM STARTEXPERIMENT and
   RELEASE register/value pairs and five configured global counter offsets
@@ -442,13 +463,17 @@ The repository validates three major capabilities across four distinct Linux GPU
 3. **Multi-SKU Blackwell OpenRM topology, PMA DMA, and zero-argument PMM counters**:
    Coherent write-back `NV01_MEMORY_SYSTEM` (`0x3e`, `owner = hdev`, native page alignment,
    `attr = 0x2b000000`, `attr2 = 9 / 0x400009`) enables live PMA DMA on 64 KiB-page AArch64
-   GB300, and `rupti_pm_program` programs all four PMM domains (`Gb202`, `Gb100`, `Gb20b`)
-   automatically for zero-argument `openrm_probe --pm-counters`.
+   GB300 in the historical run. The current automatic `openrm_probe --pm-counters`
+   uses the returned profile for all four domains on GB202 and GB100/GB110.
+   On GB20B it reads and stops only the two programmed SM domains.
 
 The measured GB300 run used the allocation flags above. The current probe
 and collector use `attr = 0x2a000000` so the driver selects the page size.
 
 ### Four-GPU Hardware Summary
+
+These measurements predate the two-domain GB20B probe and the periodic
+mask changes. The five-counter observations describe the earlier probe.
 
 | Platform & arch | Driver / CUDA | Issue #6 (`cu12` & `cu13`) | 8-kernel native graph (3 × 200 replays) | Live `--cuda-pc-stream` | Zero-arg `--pm-counters` |
 | --- | --- | --- | --- | --- | --- |

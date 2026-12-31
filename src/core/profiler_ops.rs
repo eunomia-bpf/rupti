@@ -364,7 +364,7 @@ pub fn topology_variant(top: &Topology) -> (i32, Option<pma::Variant>) {
     let Some(v) = pma::variant(top.architecture, top.implementation) else {
         return (-95, None);
     };
-    if top.gpcs < 1 || top.gpcs > 32 || top.max_tpc < 1 || top.max_tpc > pma::bank_capacity(v) {
+    if !pma::stream_topology_valid(v, top.gpcs, top.max_tpc) {
         return (-22, None);
     }
     let mut sms = 0u32;
@@ -681,6 +681,20 @@ fn pc_legacy_sms_ops<O: ProfilerOs>(
     legacy_flush_ops(os, r, profile, b, bw, false)
 }
 
+fn valid_tpc_counts(tpcs: &[u16], max: u32) -> bool {
+    let n = tpcs.len();
+    let mut idx = 0usize;
+    let mut bad_tpc = false;
+    while !bad_tpc && idx < n {
+        let x = tpcs[idx];
+        if x == 0 || x as u32 > max {
+            bad_tpc = true;
+        }
+        idx += 1;
+    }
+    !bad_tpc
+}
+
 pub fn pc_program_legacy_ops<O: ProfilerOs>(
     os: &mut O,
     r: RmIds,
@@ -697,21 +711,11 @@ pub fn pc_program_legacy_ops<O: ProfilerOs>(
         || max < 1
         || max > 16
         || c > 255
-        || bw_flag < 0
-        || bw_flag > 1
+        || !matches!(bw_flag, 0 | 1)
     {
         return -22;
     }
-    let mut idx = 0usize;
-    let mut bad_tpc = false;
-    while !bad_tpc && idx < n {
-        let x = tpcs[idx];
-        if x == 0 || x as u32 > max {
-            bad_tpc = true;
-        }
-        idx += 1;
-    }
-    if bad_tpc {
+    if !valid_tpc_counts(tpcs, max) {
         return -22;
     }
     let bw = bw_flag == 1;
@@ -1201,7 +1205,7 @@ pub fn pool_shares_ops(pools: &CreditPools, map: &CreditMapping, out: &mut [u16]
     err
 }
 
-pub fn query_credits_ops<O: ProfilerOs>(os: &mut O, r: RmIds, out: &mut [u16]) -> i32 {
+fn mapped_credits_ops<O: ProfilerOs>(os: &mut O, r: RmIds, out: &mut [u16]) -> i32 {
     let (mut rc, pools) = os.rm_credit_pools(r);
     if rc == 0 {
         let mut map = CreditMapping::empty();
@@ -1215,6 +1219,14 @@ pub fn query_credits_ops<O: ProfilerOs>(os: &mut O, r: RmIds, out: &mut [u16]) -
         if rc == 0 {
             return pool_shares_ops(&pools, &map, out);
         }
+    }
+    rc
+}
+
+pub fn query_credits_ops<O: ProfilerOs>(os: &mut O, r: RmIds, out: &mut [u16]) -> i32 {
+    let rc = mapped_credits_ops(os, r, out);
+    if rc == 0 {
+        return 0;
     }
     if !unsupported_rc(rc) {
         return rc;
@@ -1271,67 +1283,92 @@ pub fn pm_topology_credits_ops<O: ProfilerOs>(os: &mut O, r: RmIds, c: u32, top:
     pm_credits_ops(os, r, c, slice)
 }
 
-pub fn extra_credit_sys_ops<O: ProfilerOs>(os: &mut O, r: RmIds) -> (i32, Option<u16>) {
+fn extra_share(capacity: u16) -> u16 {
+    if capacity < 16 {
+        capacity
+    } else {
+        16
+    }
+}
+
+pub fn extra_credit_sys_ops<O: ProfilerOs>(os: &mut O, r: RmIds) -> (i32, Option<(u16, u16)>) {
     let (rc, pools) = os.rm_credit_pools(r);
     if rc != 0 {
         return (rc, None);
     }
-    let mut found = false;
-    let mut sys = 16u16;
-    let limit = pools.count as usize;
+    if pools.count > 30 {
+        return (-71, None);
+    }
+    let (mut fbp, mut sys) = (0, 0);
+    let mut seen = false;
     let mut i = 0usize;
-    while i < limit && i < 30 {
+    while i < pools.count as usize {
         let pool = &pools.pools[i];
-        if pool.kind == 3 && pool.total > 0 {
-            found = true;
-            sys = if pool.total < 16 { pool.total } else { 16 };
-        } else if pool.kind == 1 && pool.total > 0 {
-            found = true;
+        if pool.kind == 1 {
+            seen = true;
+            fbp = extra_share(pool.total);
+        } else if pool.kind == 3 {
+            seen = true;
+            sys = extra_share(pool.total);
         }
         i += 1;
     }
-    (0, if found { Some(sys) } else { None })
+    if !seen {
+        (0, None)
+    } else if fbp == 0 || sys == 0 {
+        (-28, None)
+    } else {
+        (0, Some((fbp, sys)))
+    }
 }
 
-fn query_stream_counts_ops<O: ProfilerOs>(
+fn stream_shares<O: ProfilerOs>(
     os: &mut O,
     r: RmIds,
     n: usize,
-    mut counts: [u16; 32],
-) -> (i32, [u16; 32]) {
-    let Some(entries) = counts.get_mut(..n) else {
-        return (-22, counts);
-    };
-    let qrc = query_credits_ops(os, r, entries);
-    (qrc, counts)
+    caps: Option<(u16, u16)>,
+) -> (i32, [u16; 32], u16, u16) {
+    let mut counts = [0; 32];
+    if let Some((fbp, sys)) = caps {
+        let Some(entries) = counts.get_mut(..n) else {
+            return (-22, counts, 0, 0);
+        };
+        let rc = mapped_credits_ops(os, r, entries);
+        if !unsupported_rc(rc) {
+            return (rc, counts, fbp, sys);
+        }
+    }
+    // A single total covers all routers, even if only the mapping is missing.
+    let (rc, total) = os.rm_total_credits(r);
+    if rc != 0 {
+        return (rc, counts, 0, 0);
+    }
+    let share = credit_share(total, n as u32 + 2) as u16;
+    if share == 0 {
+        return (-28, counts, 0, 0);
+    }
+    let (fbp, sys) = caps.unwrap_or((16, 16));
+    (
+        0,
+        [share; 32],
+        if fbp < share { fbp } else { share },
+        if sys < share { sys } else { share },
+    )
 }
 
 pub fn set_stream_credits_ops<O: ProfilerOs>(os: &mut O, r: RmIds, c: u32, top: &Topology) -> i32 {
     if c > 255 || topology_variant(top).1.is_none() {
         return -22;
     }
-    let (n, logical) = logical_counts(top);
-    let (pool_rc, sys) = extra_credit_sys_ops(os, r);
+    let (n, _) = logical_counts(top);
+    let (pool_rc, caps) = extra_credit_sys_ops(os, r);
     if pool_rc != 0 && !unsupported_rc(pool_rc) {
         return pool_rc;
     }
-    let (qrc, counts, fbp_credits, sys_credits) = if let Some(sys) = sys {
-        let (rc, shares) = query_stream_counts_ops(os, r, n, logical);
-        (rc, shares, 16, sys)
-    } else if matches!(top.architecture, 0x180 | 0x1a0 | 0x1b0) {
-        // R535 exposes one total. Reserve a share for FBP and SYS as well as each GPC.
-        let (rc, total) = os.rm_total_credits(r);
-        if rc != 0 {
-            return rc;
-        }
-        let share = credit_share(total, n as u32 + 2) as u16;
-        if share == 0 {
-            return -28;
-        }
-        (0, [share; 32], share, share)
-    } else {
+    if caps.is_none() && !matches!(top.architecture, 0x180 | 0x1a0 | 0x1b0) {
         return pm_topology_credits_ops(os, r, c, top);
-    };
+    }
+    let (qrc, counts, fbp_credits, sys_credits) = stream_shares(os, r, n, caps);
     if qrc != 0 {
         return qrc;
     }

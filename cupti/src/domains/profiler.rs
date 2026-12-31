@@ -526,6 +526,10 @@ struct Reader {
 }
 
 impl Reader {
+    fn owns_collector(&self) -> bool {
+        self.close.is_some() || self.close_gen.is_some()
+    }
+
     const fn empty() -> Self {
         Self {
             full: None,
@@ -918,13 +922,16 @@ unsafe fn try_auto_open(r: &mut Reader, ordinal: u32, peaks: &mut [u64; 3]) -> c
             fn_from_ptr(ffi::load_rupti_sym(&SYM_AUTO_CLOSE, c"rupti_pm_auto_close")),
         )
     };
-    let Some(stop_fn) = stop else {
+    // A generation-only close needs an atomic open returning its identity.
+    if stop.is_none() && (close_gen.is_none() || r.auto_open_peaks.is_none()) {
         return -ENODEV;
-    };
+    }
     let rc = if let Some(open) = r.auto_open_peaks {
         let status = unsafe { open(ordinal, peaks) };
         if status == 0 && peaks[2] == 0 {
-            unsafe { stop_fn(ordinal) };
+            if let Some(stop_fn) = stop {
+                unsafe { stop_fn(ordinal) };
+            }
             return -ENODEV;
         }
         status
@@ -934,7 +941,7 @@ unsafe fn try_auto_open(r: &mut Reader, ordinal: u32, peaks: &mut [u64; 3]) -> c
         return -ENODEV;
     };
     if rc == 0 {
-        r.close = Some(stop_fn);
+        r.close = stop;
         r.close_gen = close_gen;
     }
     rc
@@ -984,7 +991,7 @@ unsafe fn open_reader(
         }
     }
     cfg.reader = r;
-    ctrl.available = if r.close.is_some() || reading.peak_warps != 0 {
+    ctrl.available = if r.owns_collector() || reading.peak_warps != 0 {
         PM_ALL_METRICS
     } else {
         PM_BASIC_METRICS
@@ -1000,7 +1007,7 @@ unsafe fn open_reader(
             let supported = query(ordinal, peaks[2]);
             if supported < 0 {
                 // A successful auto-open still owns the collector on query failure.
-                if r.close.is_some() {
+                if r.close.is_some() || r.close_gen.is_some() {
                     cfg.device = ordinal;
                     if unsafe { capture_owned_peaks(cfg, ctrl, *peaks) } == 0 {
                         ctrl.pending_close = true;
@@ -2032,7 +2039,7 @@ unsafe fn op_enable_pm(slot: *const ProfilerSlot, raw: *mut c_void) -> c_int {
         return rc;
     }
     cfg.device = dev;
-    if cfg.reader.close.is_some() {
+    if cfg.reader.owns_collector() {
         let status = unsafe { capture_owned_peaks(cfg, ctrl, peaks) };
         if status != 0 {
             return status;
@@ -2126,7 +2133,7 @@ unsafe fn start_continuous_backend(slot: &ProfilerSlot) -> c_int {
         let ctrl = &*slot.ctrl.get();
         (ctrl.peak_gen, ctrl.config.mask)
     };
-    let owned = reader.close.is_some();
+    let owned = reader.owns_collector();
     let dma = owned && reader.stream_stop.is_some() && reader.stream_drain.is_some();
     let status = profiler_backend_status(owned, dma);
     if status != 0 {
@@ -2191,7 +2198,7 @@ unsafe fn op_start_pm(slot: *const ProfilerSlot, _raw: *mut c_void) -> c_int {
         // Safe: `!ctrl.running` verified above, so no `sample_worker` aliases `cfg` or `previous`.
         let (cfg, prev) = unsafe { (&mut *slot.cfg.get(), &mut *slot.previous.get()) };
         // DMA primes from its first packet. Only borrowed collectors need a baseline.
-        if cfg.reader.close.is_some() {
+        if cfg.reader.owns_collector() {
             match checked_peaks(ctrl, cfg.device) {
                 Ok([dram, _, generation]) => {
                     ctrl.peak_gen = generation;
@@ -2282,7 +2289,7 @@ unsafe fn op_stop_pm(slot: *const ProfilerSlot, _raw: *mut c_void) -> c_int {
     let (cfg, ctrl) = unsafe { (&*slot.cfg.get(), &mut *slot.ctrl.get()) };
     if err == 0
         && profiler_stop_snapshot(
-            cfg.reader.close.is_some(),
+            cfg.reader.owns_collector(),
             dma_stream,
             slot.published.load(Ordering::SeqCst),
         )

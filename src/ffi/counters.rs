@@ -297,6 +297,15 @@ impl GpuOs for SysCounterOs {
     }
 }
 
+fn legacy_memory_abi() -> bool {
+    let [a, b, c, dot] = super::rm::driver_prefix();
+    a.is_ascii_digit()
+        && b.is_ascii_digit()
+        && c.is_ascii_digit()
+        && dot == b'.'
+        && [a, b, c] < *b"545"
+}
+
 impl CounterOs for SysCounterOs {
     fn getpid(&self) -> i32 {
         unsafe { getpid() }
@@ -328,7 +337,7 @@ impl CounterOs for SysCounterOs {
         };
         let mut legacy = mem;
         let rc = rm.alloc_prefix(0x3e, &mut mem, 128);
-        if rc != 0x40 && rc != 0x3a {
+        if (rc != 0x40 && rc != 0x3a) || !legacy_memory_abi() {
             return rc;
         }
         if rm.alloc_prefix(0x3e, &mut legacy, 120) == 0 {
@@ -775,8 +784,11 @@ fn access_gen(
 pub extern "C" fn rupti_pm_supported_counters(ordinal: u32, generation: u64) -> i32 {
     access_gen(ordinal, generation, |_, state| {
         let Some(active) = state else { return -19 };
-        match active.owned.as_ref().and_then(|c| c.programmed) {
-            Some(v) => pma::pmm_supported_counter_mask(v) as i32,
+        match active.owned.as_ref() {
+            Some(c) => match c.programmed {
+                Some(v) => pma::topology_counter_mask(v, c.gpcs, c.max_tpc, &c.gpc_masks) as i32,
+                None => -19,
+            },
             None if active.peak != 0 => crate::cupti_ops::PM_ALL_METRICS as i32,
             None => crate::cupti_ops::PM_BASIC_METRICS as i32,
         }

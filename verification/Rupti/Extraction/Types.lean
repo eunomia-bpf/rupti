@@ -152,7 +152,7 @@ structure profiler_ops.RmIds where
   object : Std.U32
 
 /-- [rupti::counter_ops::Source]
-    Source: 'src/core/counter_ops.rs', lines 34:0-40:1
+    Source: 'src/core/counter_ops.rs', lines 27:0-33:1
     Visibility: public -/
 structure counter_ops.Source where
   profiler : profiler_ops.RmIds
@@ -162,7 +162,7 @@ structure counter_ops.Source where
   read_end : Std.U32
 
 /-- [rupti::counter_ops::Snapshot]
-    Source: 'src/core/counter_ops.rs', lines 44:0-48:1
+    Source: 'src/core/counter_ops.rs', lines 37:0-41:1
     Visibility: public -/
 structure counter_ops.Snapshot where
   time : Std.U64
@@ -170,7 +170,7 @@ structure counter_ops.Snapshot where
   reserved : Std.U32
 
 /-- [rupti::counter_ops::FullSnapshot]
-    Source: 'src/core/counter_ops.rs', lines 52:0-57:1
+    Source: 'src/core/counter_ops.rs', lines 45:0-50:1
     Visibility: public -/
 structure counter_ops.FullSnapshot where
   time : Std.U64
@@ -179,7 +179,7 @@ structure counter_ops.FullSnapshot where
   reserved : Std.U32
 
 /-- [rupti::counter_ops::StreamAcc]
-    Source: 'src/core/counter_ops.rs', lines 60:0-84:1
+    Source: 'src/core/counter_ops.rs', lines 53:0-77:1
     Visibility: public -/
 structure counter_ops.StreamAcc where
   get : Std.U64
@@ -200,6 +200,13 @@ structure counter_ops.StreamAcc where
   cur_words : Array Std.U32 20#usize
   cur_sm0_parts : Std.U32
 
+/-- [rupti::counter_ops::MuxJournal]
+    Source: 'src/core/counter_ops.rs', lines 79:0-82:1
+    Visibility: public -/
+structure counter_ops.MuxJournal where
+  dirty : Std.U32
+  saved : Array Std.U32 16#usize
+
 /-- [rupti::profiler_ops::MapState]
     Source: 'src/core/profiler_ops.rs', lines 19:0-25:1
     Visibility: public -/
@@ -211,7 +218,7 @@ structure profiler_ops.MapState where
   address : Std.Usize
 
 /-- [rupti::counter_ops::ClientState]
-    Source: 'src/core/counter_ops.rs', lines 86:0-100:1
+    Source: 'src/core/counter_ops.rs', lines 84:0-98:1
     Visibility: public -/
 structure counter_ops.ClientState where
   root : profiler_ops.RmIds
@@ -225,11 +232,11 @@ structure counter_ops.ClientState where
   max_tpc : Std.U32
   armed_bases : Array Std.U32 13#usize
   armed_count : Std.Usize
-  mux_dirty : Std.U32
+  mux : counter_ops.MuxJournal
   stream : counter_ops.StreamAcc
 
 /-- [rupti::counter_ops::ActiveState]
-    Source: 'src/core/counter_ops.rs', lines 102:0-108:1
+    Source: 'src/core/counter_ops.rs', lines 100:0-106:1
     Visibility: public -/
 structure counter_ops.ActiveState where
   pid : Std.I32
@@ -265,7 +272,7 @@ structure rm_proto.CardInfo where
   dev_name : Array Std.U8 10#usize
 
 /-- Trait declaration: [rupti::counter_ops::GpuOs]
-    Source: 'src/core/counter_ops.rs', lines 124:0-151:1
+    Source: 'src/core/counter_ops.rs', lines 122:0-149:1
     Visibility: public -/
 structure counter_ops.GpuOs (Self : Type _) where
   open_nvidiactl : Self → RustM (Std.I32 × Self)
@@ -361,7 +368,7 @@ structure rm_proto.Stream where
   va : Std.U64
 
 /-- Trait declaration: [rupti::counter_ops::CounterOs]
-    Source: 'src/core/counter_ops.rs', lines 153:0-186:1
+    Source: 'src/core/counter_ops.rs', lines 151:0-184:1
     Visibility: public -/
 structure counter_ops.CounterOs (Self : Type _) where
   GpuOsInst : counter_ops.GpuOs Self
@@ -399,7 +406,7 @@ structure counter_ops.CounterOs (Self : Type _) where
     8#usize)
 
 /-- [rupti::pma::SlotFailure]
-    Source: 'src/core/pma.rs', lines 1255:0-1259:1
+    Source: 'src/core/pma.rs', lines 1230:0-1234:1
     Visibility: public -/
 structure pma.SlotFailure where
   rc : Std.I32
@@ -407,7 +414,7 @@ structure pma.SlotFailure where
   ioctl : Bool
 
 /-- [rupti::pma::PmaRecord]
-    Source: 'src/core/pma.rs', lines 1562:0-1572:1
+    Source: 'src/core/pma.rs', lines 1532:0-1542:1
     Visibility: public -/
 structure pma.PmaRecord where
   kind : Std.U8

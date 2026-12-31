@@ -2835,6 +2835,16 @@ static void check_busy_stop_snapshot(struct refresh_control *state) {
     assert(!cuptiPmSamplingDisable(&(PmSamplingDisable){sizeof(PmSamplingDisable), NULL, obj}));
 }
 
+static void check_query_failure(struct refresh_control *state) {
+    *state = (struct refresh_control){.supported = -EBUSY, .close_error = -EBUSY};
+    PmSamplingEnable rejected = {sizeof rejected, NULL, REFRESH_GPU, NULL};
+    assert(cuptiPmSamplingEnable(&rejected) == 13 && !rejected.pPmSamplingObject);
+    assert(state->gen_closes == 1);
+    state->close_error = state->supported = 0;
+    check_reenable(state);
+    assert(state->gen_closes == 3);
+}
+
 static void check_generation_dispatch(void) {
     void *lib = dlopen("librupti.so", RTLD_NOW);
     assert(lib && dlsym(lib, "rupti_pm_auto_open_peaks"));
@@ -2844,20 +2854,14 @@ static void check_generation_dispatch(void) {
     MetricPlan plan = {0x52555032, 1u << 3};
     check_availability_close(state);
     for (int mask = 0; mask < 3; ++mask) {
-        int supported[] = {0xffeff, 0xfe6ff, 0xf80f7};
+        int supported[] = {0x66ff, 0x667d, 0xf7};
         *state = (struct refresh_control){.supported = supported[mask]};
         MetricPlan plan = {0};
         PmSamplingGetCounterAvailability avail = {sizeof avail, NULL, REFRESH_GPU, sizeof plan, (uint8_t *)&plan};
         assert(!cuptiPmSamplingGetCounterAvailability(&avail));
         assert(plan.mask == (uint32_t)supported[mask] && state->gen_closes == 1);
     }
-    *state = (struct refresh_control){.supported = -EBUSY, .close_error = -EBUSY};
-    PmSamplingEnable rejected = {sizeof rejected, NULL, REFRESH_GPU, NULL};
-    assert(cuptiPmSamplingEnable(&rejected) == 13 && !rejected.pPmSamplingObject);
-    assert(state->gen_closes == 1);
-    state->close_error = state->supported = 0;
-    check_reenable(state);
-    assert(state->gen_closes == 3);
+    check_query_failure(state);
     check_live_generation(lib, state);
     check_stopped_generation(lib, state, 0);
     check_stopped_generation(lib, state, 1);
@@ -2978,6 +2982,15 @@ int main(int argc, char **argv) {
     assert(!cuptiProfilerInitialize(&init));
     if (argc == 2 && !strcmp(argv[1], "missing-peaks")) {
         check_missing_peak_query();
+        return cuptiProfilerDeInitialize(&(ProfilerDeInitialize){sizeof(ProfilerDeInitialize), NULL});
+    }
+    if (argc == 2 && !strcmp(argv[1], "gen-only")) {
+        void *lib = dlopen("librupti.so", RTLD_NOW);
+        assert(lib && !dlsym(lib, "rupti_pm_auto_close") && dlsym(lib, "rupti_pm_auto_close_gen"));
+        struct refresh_control *state = dlsym(lib, "pm_refresh");
+        assert(state);
+        check_query_failure(state);
+        assert(!dlclose(lib));
         return cuptiProfilerDeInitialize(&(ProfilerDeInitialize){sizeof(ProfilerDeInitialize), NULL});
     }
     if (argc == 2 && !strcmp(argv[1], "generation")) {

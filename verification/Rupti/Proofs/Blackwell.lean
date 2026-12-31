@@ -121,7 +121,7 @@ theorem gb10_registers (g t s count limit : U32) (topology : g.val < 32) :
 def domainList : pma.Variant → List U32
   | .Legacy => []
   | .Hopper => [0x180a00#u32,0x181c00#u32,0x200800#u32,0x260000#u32]
-  | .Gb202 => [0x200800#u32, 0x200a00#u32, 0x180400#u32, 0x200000#u32]
+  | .Gb202 => [0x200800#u32, 0x201800#u32, 0x180400#u32, 0x263000#u32]
   | .Gb100 => [0x180a00#u32, 0x181e00#u32, 0x201800#u32, 0x24c000#u32]
   | .Volta | .Turing | .Ampere | .Ga10x | .Ga10b | .Ada | .Gb20b => [0x180400#u32, 0x181000#u32, 0x200200#u32, 0x240000#u32]
 
@@ -138,8 +138,8 @@ def profileList : pma.Variant → List U32
   | .Legacy => []
   | .Hopper => [0x180a9c#u32,5#u32,0x180a9c#u32,0#u32,0x180a78#u32,0x181c78#u32,
       0x200878#u32,0x260078#u32,0x180abc#u32]
-  | .Gb202 => [0x20089c#u32,5#u32,0x20089c#u32,0#u32,0x200878#u32,0x200a78#u32,
-      0x180478#u32,0x200078#u32,0x2008bc#u32]
+  | .Gb202 => [0x20089c#u32,5#u32,0x20089c#u32,0#u32,0x200878#u32,0x201878#u32,
+      0x180478#u32,0x263078#u32,0x2008bc#u32]
   | .Gb100 => [0x180a9c#u32,5#u32,0x180a9c#u32,0#u32,0x180a78#u32,0x181e78#u32,
       0x201878#u32,0x24c078#u32,0x180abc#u32]
   | .Volta | .Turing | .Ampere | .Ga10x | .Ga10b | .Ada | .Gb20b => [0x18049c#u32,5#u32,0x18049c#u32,0#u32,0x180478#u32,0x181078#u32,
@@ -155,6 +155,29 @@ theorem profile (v : pma.Variant) :
     core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionInfallible.from_residual,
     Array.index_usize,Array.make]
   all_goals (step*; simp_all [global_simps]; scalar_tac)
+
+theorem probe_counter_offsets (a b f s : U32)
+    (ha : a.val ≤ 0x1fffffff) (hb : b.val ≤ 0x1fffffff)
+    (hf : f.val ≤ 0x1fffffff) (hs : s.val ≤ 0x1fffffff) :
+    pma.pmm_counter_profile_at (Array.make 4#usize [a,b,f,s]) ⦃ r =>
+      ∀ p, r = .Some p →
+        (p.val.drop 4 |>.take 4).map (fun x => x.val - 0x78 + 0x9c) =
+        [a.val + 0x9c, b.val + 0x9c, f.val + 0x9c, s.val + 0x9c] ⦄ := by
+  simp [pma.pmm_counter_profile_at, Array.index_usize, Array.make]
+  step*
+  simp_all [global_simps]
+
+theorem gb202_initial_matches_periodic (groups limit g t idx a b p q x y : U32)
+    (masks : Array U32 32#usize)
+    (sel : pma.pmm_stream_tpc_slot groups limit masks 0#u32 = ok (.Some (g, t, idx)))
+    (sm0 : pma.pmm_stream_unit .Gb202 g t 0#u32 = ok (.Some (a, p, x)))
+    (sm1 : pma.pmm_stream_unit .Gb202 g t 1#u32 = ok (.Some (b, q, y))) :
+    pma.initial_domains .Gb202 groups limit masks =
+      ok (.Some (Array.make 4#usize [a, b, 0x180400#u32, 0x263000#u32])) := by
+  simp [pma.initial_domains, pma.pmm_domains, sel, sm0, sm1,
+    core.option.Option.Insts.CoreOpsTry_traitTry.branch,
+    core.option.Option.Insts.CoreOpsTry_traitTryTOptionInfallible.branch,
+    Array.index_usize, Array.make]
 
 def pmmStep (i : Nat) : Option (Nat × Nat) :=
   match i with
@@ -361,10 +384,10 @@ theorem hopper_above_nine_rejected (g t s count limit : U32) (hl : 9 < limit.val
 
 
 /-- Cross-consistency: for every supported architecture, `pmm_domains` SM0 and SM1 bases match
-    `sm_base_for` at GPC 0, TPC 0 (at full bank capacity). -/
+    the PC layout except on GB202, whose stream banks are split. -/
 theorem domains_match_sm_base (v : pma.Variant) (hne : v ≠ .Legacy) :
     (domainList v)[0]?.map UScalar.val = some (smAddress v 0 0 0 (bankCapacity v) (bankCapacity v)) ∧
-    (domainList v)[1]?.map UScalar.val = some (smAddress v 0 0 1 (bankCapacity v) (bankCapacity v)) := by
-  cases v <;> simp_all [domainList, smAddress, bankCapacity]
+    (domainList v)[1]?.map UScalar.val = some (match v with | .Gb202 => 0x201800 | _ => smAddress v 0 0 1 (bankCapacity v) (bankCapacity v)) := by
+  cases v <;> simp_all [domainList, smAddress, bankCapacity]; contradiction
 
 end BlackwellProof

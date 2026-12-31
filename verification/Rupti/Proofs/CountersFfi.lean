@@ -987,7 +987,7 @@ theorem record_stream_error_exact (errors : SlotErrors) (slots : U32) (rc : I32)
 
 theorem program_stream_muxes_ops_exact {O : Type} (inst : counter_ops.CounterOs O)
     (os : O) (p : profiler_ops.RmIds) (v : pma.Variant) (g m : U32)
-    (a : Array U32 32#usize) (required seq dirty routes : U32) (es : SlotErrors)
+    (a : Array U32 32#usize) (required seq routes : U32) (dirty : counter_ops.MuxJournal) (es : SlotErrors)
     (plan : pma.stream_routes v required = ok routes) :
     counter_ops.program_stream_muxes_ops inst os p v (g,m,a) required es seq dirty =
       counter_ops.program_stream_muxes_ops_loop inst os p v g m a es seq dirty routes 0#u32 := by
@@ -995,7 +995,7 @@ theorem program_stream_muxes_ops_exact {O : Type} (inst : counter_ops.CounterOs 
 
 theorem mux_skip_disabled {O : Type} (inst : counter_ops.CounterOs O)
     (os : O) (p : profiler_ops.RmIds) (v : pma.Variant) (g m : U32)
-    (a : Array U32 32#usize) (es : SlotErrors) (seq dirty routes i j slots : U32)
+    (a : Array U32 32#usize) (es : SlotErrors) (seq routes i j slots : U32) (dirty : counter_ops.MuxJournal)
     (bound : i < 16#u32) (step : i + 1#u32 = ok j)
     (group : counter_ops.mux_slots v i = ok slots) (off : routes &&& slots = 0#u32) :
     counter_ops.program_stream_muxes_ops_loop.body inst p v g m a os es seq dirty routes i =
@@ -1003,39 +1003,99 @@ theorem mux_skip_disabled {O : Type} (inst : counter_ops.CounterOs O)
   simp only [counter_ops.program_stream_muxes_ops_loop.body, bound, group, lift, bind_ok, off]
   simp [step]
 
+theorem mux_reprogram_preserves_preimage {O : Type} (inst : counter_ops.CounterOs O)
+    (os final : O) (p : profiler_ops.RmIds) (v : pma.Variant)
+    (op : U32 × U32 × U32) (j : counter_ops.MuxJournal) (i bit : U32)
+    (result : I32 × Bool × Bool)
+    (shift : 1#u32 <<< i = ok bit) (pending : j.dirty &&& bit ≠ 0#u32)
+    (write : counter_ops.write_mux inst os p v op = ok (result, final)) :
+    counter_ops.program_mux inst os p v op j i = ok (result, final, j) := by
+  simp only [counter_ops.program_mux, shift, lift, bind_ok, ite_eq_right pending, write]
+  cases result with | mk rc rest => cases rest; rfl
+
+theorem mux_first_access {O : Type} (inst : counter_ops.CounterOs O)
+    (os : O) (p : profiler_ops.RmIds) (v : pma.Variant)
+    (off val mask i bit : U32) (j : counter_ops.MuxJournal)
+    (shift : 1#u32 <<< i = ok bit) (clean : j.dirty &&& bit = 0#u32)
+    (result : (I32 × Bool × Bool) × O × counter_ops.MuxJournal)
+    (run : counter_ops.program_mux inst os p v (off,val,mask) j i = ok result) :
+    ∃ batch reply state rc ioctl uncertain,
+      counter_ops.exec_stream_batch_ops inst os p batch counter_ops.BOUNDS =
+        ok ((rc, ioctl, uncertain), state, reply) ∧ batch.count = 1#u32 ∧
+      (if rc ≠ 0#i32 then result = ((rc, ioctl, false), state, j)
+       else ∃ reg saved status final,
+         Array.index_usize reply.ops 0#usize = ok reg ∧
+         Array.update j.saved (UScalar.cast .Usize i) reg.value = ok saved ∧
+         counter_ops.write_mux inst state p v (off,val,mask) = ok (status, final) ∧
+         result = (status, final, { j with saved })) := by
+  simp only [counter_ops.program_mux, shift, lift, bind_ok, clean, ite_true] at run
+  obtain ⟨_, _, run⟩ := bind_success run
+  obtain ⟨⟨_, _⟩, _, run⟩ := bind_success run
+  obtain ⟨⟨_, _⟩, _, run⟩ := bind_success run
+  obtain ⟨⟨_, _⟩, _, run⟩ := bind_success run
+  obtain ⟨⟨⟨rc, ioctl, uncertain⟩, state, reply⟩, read, run⟩ := bind_success run
+  refine ⟨_, _, _, _, _, _, read, rfl, ?_⟩
+  by_cases success : rc = 0#i32
+  · simp only [success, ne_eq, not_true_eq_false, ite_false] at run ⊢
+    obtain ⟨reg, entry, run⟩ := bind_success run
+    obtain ⟨saved, update, run⟩ := bind_success run
+    obtain ⟨⟨status, final⟩, write, run⟩ := bind_success run
+    exact ⟨reg, saved, status, final, entry, update, write, (by simpa using run.symm)⟩
+  · rw [ite_eq_left success]
+    simpa [i32_val_ne_zero success] using run.symm
+
 theorem mux_journal {O : Type} (inst : counter_ops.CounterOs O)
     (os final : O) (p : profiler_ops.RmIds) (v : pma.Variant) (g m : U32)
-    (a : Array U32 32#usize) (es : SlotErrors) (seq dirty routes i j slots bit : U32)
+    (a : Array U32 32#usize) (es : SlotErrors) (seq routes i j slots bit : U32)
+    (dirty saved : counter_ops.MuxJournal)
     (op : U32 × U32 × U32) (rc : I32) (ioctl uncertain : Bool)
     (bound : i < 16#u32) (step : i + 1#u32 = ok j) (shift : 1#u32 <<< i = ok bit)
     (group : counter_ops.mux_slots v i = ok slots) (enabled : routes &&& slots ≠ 0#u32)
     (select : counter_ops.mux_op v (g,m,a) i = ok (.Some op))
-    (write : counter_ops.write_mux inst os p v op = ok ((rc,ioctl,uncertain),final)) :
+    (write : counter_ops.program_mux inst os p v op dirty i = ok ((rc,ioctl,uncertain),final,saved)) :
     counter_ops.program_stream_muxes_ops_loop.body inst p v g m a os es seq dirty routes i =
-      if rc = 0#i32 then ok (.cont (final,es,seq,dirty ||| bit,routes,j))
+      if rc = 0#i32 then ok (.cont (final,es,seq,{ saved with dirty := saved.dirty ||| bit },routes,j))
       else ok (.cont (final,recorded es slots ⟨rc,nextSeq seq,ioctl⟩,nextSeq seq,
-        if uncertain then dirty ||| bit else dirty,routes &&& ~~~slots,j)) := by
+        if uncertain then { saved with dirty := saved.dirty ||| bit } else saved,routes &&& ~~~slots,j)) := by
   simp only [counter_ops.program_stream_muxes_ops_loop.body, bound, group, lift, bind_ok,
     bne_iff_ne.mpr enabled, ite_true, select, write]
   by_cases success : rc = 0#i32
   · simp [success, shift, step]
   · cases uncertain <;> simp [i32_val_ne_zero success, shift, step, record_stream_error_exact]
 
+theorem mux_restore_mask (current saved mask : U32) :
+    let restored := (current &&& ~~~mask) ||| (saved &&& mask)
+    restored &&& mask = saved &&& mask ∧
+    restored &&& ~~~mask = current &&& ~~~mask := by
+  constructor
+  · apply congrArg UScalar.mk
+    change ((current.bv &&& ~~~mask.bv) ||| (saved.bv &&& mask.bv)) &&& mask.bv =
+      saved.bv &&& mask.bv
+    rw [BitVec.and_or_distrib_right, BitVec.and_assoc, BitVec.not_and_self]
+    simp [BitVec.and_assoc]
+  · apply congrArg UScalar.mk
+    change ((current.bv &&& ~~~mask.bv) ||| (saved.bv &&& mask.bv)) &&& ~~~mask.bv =
+      current.bv &&& ~~~mask.bv
+    rw [BitVec.and_or_distrib_right]
+    simp [BitVec.and_assoc]
+
 theorem mux_clear_reverse {O : Type} (inst : counter_ops.CounterOs O)
     (os final : O) (p : profiler_ops.RmIds) (v : pma.Variant) (g m : U32)
-    (a : Array U32 32#usize) (keep dirty i j slots bit off val mask : U32)
+    (a : Array U32 32#usize) (keep i j slots bit off val mask old : U32)
+    (dirty : counter_ops.MuxJournal)
     (first rc : I32) (ioctl uncertain : Bool)
     (bound : i > 0#u32) (step : i - 1#u32 = ok j) (shift : 1#u32 <<< j = ok bit)
-    (group : counter_ops.mux_slots v j = ok slots) (pending : dirty &&& bit ≠ 0#u32)
+    (group : counter_ops.mux_slots v j = ok slots) (pending : dirty.dirty &&& bit ≠ 0#u32)
     (unused : keep &&& slots = 0#u32)
     (select : counter_ops.mux_op v (g,m,a) j = ok (.Some (off,val,mask)))
-    (write : counter_ops.write_mux inst os p v (off,0#u32,mask) = ok ((rc,ioctl,uncertain),final)) :
+    (saved : Array.index_usize dirty.saved (UScalar.cast .Usize j) = ok old)
+    (write : counter_ops.write_mux inst os p v (off,old &&& mask,mask) = ok ((rc,ioctl,uncertain),final)) :
     counter_ops.clear_muxes_ops_loop.body inst p v g m a keep os dirty i first =
-      if rc = 0#i32 then ok (.cont (final,dirty &&& ~~~bit,j,first))
+      if rc = 0#i32 then ok (.cont (final,{ dirty with dirty := dirty.dirty &&& ~~~bit },j,first))
       else ok (.cont (final,dirty,j,if first = 0#i32 then rc else first)) := by
   simp only [counter_ops.clear_muxes_ops_loop.body, bound, group, step, shift, lift, bind_ok,
     bne_iff_ne.mpr pending, ite_true, unused, select]
-  simp [write]
+  simp [saved, write]
   split_ifs <;> rfl
 
 theorem program_stream_units_ops_exact {O : Type} (inst : counter_ops.CounterOs O)
@@ -1177,7 +1237,7 @@ theorem program_stream_unit_checked {O : Type} (inst : counter_ops.CounterOs O)
         match unit with
         | .None => ok (false, 0#u32, 0#u32)
         | .Some triple => let (g, phys, t) := triple; ok (true, g, streamTpc v phys t)) = ok (true, gpc, tpc))
-    (unit : pma.routed_unit v gpc tpc slot muxBits = ok (.Some (base, profile, tag)))
+    (unit : pma.pmm_stream_unit v gpc tpc slot = ok (.Some (base, profile, tag)))
     (init : rm_proto.Batch.empty 0#u32 = ok empty)
     (writes : counter_ops.program_stream_units_ops_loop0_loop0 v base profile tag empty 0#u32 true = ok batch)
     (exec : counter_ops.exec_stream_batch_ops inst os p batch counter_ops.BOUNDS = ok ((rc, ioctl, uncertain), os', reply)) :
@@ -1284,102 +1344,37 @@ theorem client_stop_periodic_ops_checked {O : Type} (inst : counter_ops.CounterO
     exact (spec_ok _).mpr ⟨mode, rfl, ioctl, failure, success, fun _ => rfl,
       ⟨fun h => by simp [active] at h, fun h => absurd h bad⟩, fun h => absurd h hz⟩
 
--- 3. REAL FULL ACTIVE TEARDOWN proof for client_release_ops:
---    When mapping, programmed domain, channel, and root client are ALL live,
---    client_release_ops executes rm_unmap -> release_domains -> pm_stop -> rm_free,
---    clears every resource handle, AND preserves the first non-zero error code!
+/-- Each failed stage preserves its handle and all subsequent resources.
+    Successful stages are retired before continuing. -/
 theorem client_release_ops_full_active_teardown (s : CntLog) (client : counter_ops.ClientState)
     (v : pma.Variant) (ch : U32)
     (hidle : client.stream.streaming = false) (clean : client.stream.trigger_dirty = false)
     (haddr : client.mapping.address ≠ 0#usize)
     (hprog : client.programmed = .Some v)
-    (harmed0 : client.armed_count = 0#usize)
+    (empty : client.armed_count = 0#usize)
     (hchan : client.channel = .Some ch)
     (hroot : client.root.client ≠ 0#u32) :
     counter_ops.client_release_ops cntLogInst s client ⦃ res =>
       res.2.1.unmaps = s.unmaps + 1 ∧
-      res.2.1.relDoms = s.relDoms + 1 ∧
-      res.2.1.stops = s.stops + 1 ∧
-      res.2.1.frees = s.frees + 1 ∧
       res.2.2.mapping.address = 0#usize ∧
-      res.2.2.programmed = .None ∧
-      res.2.2.channel = .None ∧
-      res.2.2.root.client = 0#u32 ∧
-      (s.rmUnmapRc ≠ 0#i32 → res.1 = s.rmUnmapRc) ⦄ := by
-  unfold counter_ops.client_release_ops
-  apply spec_bind (client_profiler_ids client.root); intro prof _
-  apply spec_bind (client_stop_periodic_ops_idle_noop cntLogInst s client hidle clean harmed0)
-  rintro ⟨rc0, os1, c1⟩ heq0; rcases heq0 with ⟨rfl, rfl, rfl⟩
-  have ha : (client.mapping.address != 0#usize) = true := bne_iff_ne.mpr haddr
-  have hstep1 : (if (client.mapping.address != 0#usize) = true then do
-        let (unmap, os3, ms1) ← cntLogInst.rm_unmap s client.root client.mapping
-        let i ← if 0#i32 = 0#i32 then ok unmap else ok 0#i32
-        ok (os3, ms1, i)
-      else ok (s, client.mapping, 0#i32)) ⦃ p =>
-      p = ({ s with unmaps := s.unmaps + 1 }, { client.mapping with address := 0#usize }, s.rmUnmapRc) ⦄ := by
-    simp only [ha, ite_true, cntLogInst, bind_ok]
-    exact (spec_ok _).mpr rfl
-  change ((if (client.mapping.address != 0#usize) = true then _ else _) >>= _) ⦃ _ ⦄
-  apply spec_bind hstep1; rintro ⟨os2, ms, rc1⟩ hp1; cases hp1
-  change ((CoreModels.core.option.Option.take client.programmed) >>= _) ⦃ _ ⦄
-  have htk1 : CoreModels.core.option.Option.take client.programmed ⦃ p => p = (core.option.Option.Some v, core.option.Option.None) ⦄ := by
-    unfold CoreModels.core.option.Option.take; simp [hprog]
-  apply spec_bind htk1; rintro ⟨o, o1⟩ hp; cases hp
-  simp only [harmed0, lt_self_iff_false, ite_false, bind_ok]
-  have hstep2 : (do
-        let (rel, os5) ← cntLogInst.release_domains { s with unmaps := s.unmaps + 1 } prof v counter_ops.BOUNDS (client.gpcs, client.max_tpc, client.gpc_masks)
-        let i2 ← if s.rmUnmapRc = 0#i32 then ok rel else ok s.rmUnmapRc
-        ok (os5, (core.option.Option.None : core.option.Option pma.Variant), 0#usize, i2)) ⦃ p =>
-      p.1 = { s with unmaps := s.unmaps + 1, relDoms := s.relDoms + 1 } ∧
-      p.2.1 = .None ∧
-      (s.rmUnmapRc ≠ 0#i32 → p.2.2.2 = s.rmUnmapRc) ⦄ := by
-    by_cases hu : s.rmUnmapRc = 0#i32 <;> simp [hu, cntLogInst]
-  apply spec_bind hstep2; rintro ⟨os3, o2, i_arm, rc2⟩ ⟨hos3, ho2, hrc2⟩
-  dsimp only at hos3 ho2 hrc2; subst hos3; subst ho2
-  change ((CoreModels.core.option.Option.take client.channel) >>= _) ⦃ _ ⦄
-  have htk2 : CoreModels.core.option.Option.take client.channel ⦃ p => p = (core.option.Option.Some ch, core.option.Option.None) ⦄ := by
-    unfold CoreModels.core.option.Option.take; simp [hchan]
-  apply spec_bind htk2; rintro ⟨o3, o4⟩ hp; cases hp
-  have hstep3 : (do
-        let (stop, os5) ← cntLogInst.pm_stop { s with unmaps := s.unmaps + 1, relDoms := s.relDoms + 1 } prof ch
-        let i1 ← if rc2 = 0#i32 then ok stop else ok rc2
-        ok (os5, (core.option.Option.None : core.option.Option U32), i1)) ⦃ p =>
-      p.1 = { s with unmaps := s.unmaps + 1, relDoms := s.relDoms + 1, stops := s.stops + 1 } ∧
-      p.2.1 = .None ∧ (s.rmUnmapRc ≠ 0#i32 → p.2.2 = s.rmUnmapRc) ⦄ := by
-    simp only [cntLogInst, bind_ok]
-    by_cases hr2 : rc2 = 0#i32
-    · simp only [hr2, ite_true, bind_ok]
-      apply (spec_ok _).mpr; exact ⟨rfl, rfl, fun hu => absurd (hr2.symm.trans (hrc2 hu)).symm hu⟩
-    · simp only [hr2, ite_false, bind_ok]
-      apply (spec_ok _).mpr; exact ⟨rfl, rfl, hrc2⟩
-  change (((do
-        let (stop, os5) ← cntLogInst.pm_stop { s with unmaps := s.unmaps + 1, relDoms := s.relDoms + 1 } prof ch
-        let i1 ← if rc2 = 0#i32 then ok stop else ok rc2
-        ok (os5, (core.option.Option.None : core.option.Option U32), i1))) >>= _) ⦃ _ ⦄
-  apply spec_bind hstep3; rintro ⟨os4, o5, rc3⟩ ⟨hos4, ho5, hrc3⟩
-  dsimp only at hos4 ho5 hrc3; subst hos4; subst ho5
-  have hr : (client.root.client != 0#u32) = true := bne_iff_ne.mpr hroot
-  change (if (client.root.client != 0#u32) = true then _ else _) ⦃ _ ⦄
-  split
-  · have hfr : cntGpuInst.rm_free { s with unmaps := s.unmaps + 1, relDoms := s.relDoms + 1, stops := s.stops + 1 } client.root ⦃ p =>
-        p = (s.rmFreeRc, { s with unmaps := s.unmaps + 1, relDoms := s.relDoms + 1, stops := s.stops + 1, frees := s.frees + 1 }) ⦄ :=
-      (spec_ok _).mpr rfl
-    apply spec_bind hfr; rintro ⟨fr, os5⟩ hp; cases hp
-    change (if rc3 = 0#i32 then _ else _) ⦃ _ ⦄
-    by_cases hr3 : rc3 = 0#i32
-    · split
-      · apply (spec_ok _).mpr
-        exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun hu => absurd (hr3.symm.trans (hrc3 hu)).symm hu⟩
-      · rename_i hne; exact absurd hr3 hne
-    · split
-      · rename_i heq; exact absurd heq hr3
-      · apply (spec_ok _).mpr
-        exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, hrc3⟩
-  · rename_i hif; exfalso; exact hif hr
+      (if s.rmUnmapRc ≠ 0#i32 then
+        res.1 = s.rmUnmapRc ∧ res.2.2.programmed = .Some v ∧ res.2.1.relDoms = s.relDoms
+      else if s.relDomRc ≠ 0#i32 then
+        res.1 = s.relDomRc ∧ res.2.2.programmed = .Some v ∧ res.2.1.stops = s.stops
+      else if s.pmStopRc ≠ 0#i32 then
+        res.1 = s.pmStopRc ∧ res.2.2.programmed = .None ∧ res.2.2.channel = .Some ch ∧
+          res.2.1.frees = s.frees
+      else res.1 = s.rmFreeRc ∧ res.2.1.relDoms = s.relDoms + 1 ∧
+        res.2.1.stops = s.stops + 1 ∧ res.2.1.frees = s.frees + 1 ∧
+        res.2.2.programmed = .None ∧ res.2.2.channel = .None ∧
+        res.2.2.root.client = if s.rmFreeRc = 0#i32 then 0#u32 else client.root.client) ⦄ := by
+  simp [counter_ops.client_release_ops, counter_ops.client_stop_periodic_ops,
+    counter_ops.client_profiler, hidle, clean, empty, hprog, hchan, cntLogInst, cntGpuInst]
+  split_ifs <;> simp_all
 
 theorem client_drop_ops_closes_all_fds (s : CntLog) (client : counter_ops.ClientState)
     (hidle : client.stream.streaming = false) (clean : client.stream.trigger_dirty = false) (empty : client.armed_count = 0#usize)
-    (haddr : client.mapping.address = 0#usize)
+    (haddr : client.mapping.address = 0#usize) (linear : client.mapping.linear = 0#u64)
     (hprog : client.programmed = .None) (hchan : client.channel = .None)
     (hroot : client.root.client = 0#u32)
     (hmapfd : 0 ≤ client.map_fd.val) (hgpu : 0 ≤ client.gpu.val) (hrfd : 0 ≤ client.root.fd.val) :
@@ -1388,12 +1383,12 @@ theorem client_drop_ops_closes_all_fds (s : CntLog) (client : counter_ops.Client
       res.2.2.map_fd = (-1)#i32 ∧ res.2.2.gpu = (-1)#i32 ∧ res.2.2.root.fd = (-1)#i32 ⦄ := by
   unfold counter_ops.client_drop_ops counter_ops.client_release_ops
     counter_ops.client_stop_periodic_ops counter_ops.client_profiler
-  unfold CoreModels.core.option.Option.take
-  simp [hidle, clean, empty, haddr, hprog, hchan, hroot, hmapfd, hgpu, hrfd, cntLogInst, cntGpuInst]
+  unfold counter_ops.close_client_fds
+  simp [hidle, clean, empty, haddr, linear, hprog, hchan, hroot, hmapfd, hgpu, hrfd, cntLogInst, cntGpuInst]
 
 theorem client_drop_attached_gpu (s : CntLog) (client : counter_ops.ClientState)
     (hidle : client.stream.streaming = false) (clean : client.stream.trigger_dirty = false) (empty : client.armed_count = 0#usize)
-    (haddr : client.mapping.address = 0#usize)
+    (haddr : client.mapping.address = 0#usize) (linear : client.mapping.linear = 0#u64)
     (hprog : client.programmed = .None) (hchan : client.channel = .None)
     (hroot : client.root.client.val ≠ 0) (hrfd : 0 ≤ client.root.fd.val)
     (hmap : client.map_fd = (-1)#i32) (hgpu : client.gpu = (-1)#i32) :
@@ -1402,8 +1397,9 @@ theorem client_drop_attached_gpu (s : CntLog) (client : counter_ops.ClientState)
       res.2.2.gpu = (-1)#i32 ∧ res.2.2.root.fd = (-1)#i32 ⦄ := by
   unfold counter_ops.client_drop_ops counter_ops.client_release_ops
     counter_ops.client_stop_periodic_ops counter_ops.client_profiler
-  unfold CoreModels.core.option.Option.take
-  simp [hidle, clean, empty, haddr, hprog, hchan, hroot, hmap, hgpu, hrfd, cntLogInst, cntGpuInst]
+  unfold counter_ops.close_client_fds
+  simp [hidle, clean, empty, haddr, linear, hprog, hchan, hroot, hmap, hgpu, cntLogInst, cntGpuInst]
+  split <;> simp [hmap, hgpu, hrfd]
 
 private theorem client_setup_inner_ops_propagates_ids_err (s : CntLog) (client : counter_ops.ClientState)
     (ord : U32) (hpci : s.cudaPci.1 = 0#i32) (herr : s.gpuIdsRc ≠ 0#i32)
@@ -1423,7 +1419,7 @@ private theorem client_setup_inner_ops_propagates_ids_err (s : CntLog) (client :
 theorem client_setup_ops_drops_on_ids_fail (s : CntLog) (client : counter_ops.ClientState)
     (ord : U32) (hpci : s.cudaPci.1 = 0#i32) (herr : s.gpuIdsRc ≠ 0#i32)
     (hidle : client.stream.streaming = false) (clean : client.stream.trigger_dirty = false) (empty : client.armed_count = 0#usize)
-    (haddr : client.mapping.address = 0#usize)
+    (haddr : client.mapping.address = 0#usize) (linear : client.mapping.linear = 0#u64)
     (hprog : client.programmed = .None) (hchan : client.channel = .None)
     (hroot : client.root.client.val ≠ 0)
     (hmapfd : client.map_fd = (-1)#i32) (hgpu : client.gpu = (-1)#i32) (hrfd : 0 ≤ client.root.fd.val) :
@@ -1436,7 +1432,7 @@ theorem client_setup_ops_drops_on_ids_fail (s : CntLog) (client : counter_ops.Cl
   rw [hrc, hos, hc]
   have hne : s.gpuIdsRc.val ≠ 0 := i32_val_ne_zero herr
   simp [hne]
-  apply spec_bind (client_drop_attached_gpu s client hidle clean empty haddr hprog hchan hroot hrfd hmapfd hgpu)
+  apply spec_bind (client_drop_attached_gpu s client hidle clean empty haddr linear hprog hchan hroot hrfd hmapfd hgpu)
   rintro ⟨_, os2, _⟩ ⟨_, hcl, _, _⟩
   dsimp only at hcl
   simp [hcl]
@@ -1468,27 +1464,32 @@ theorem auto_close_slot_ops_borrowed_preserves (s : CntLog) (active : counter_op
 
 theorem auto_close_slot_ops_owned_drops (s : CntLog) (active : counter_ops.ActiveState)
     (client : counter_ops.ClientState)
-    (hown : active.owned = .Some client) (mux : client.mux_dirty = 0#u32)
+    (hown : active.owned = .Some client) (mux : client.mux.dirty = 0#u32)
     (hidle : client.stream.streaming = false) (clean : client.stream.trigger_dirty = false) (empty : client.armed_count = 0#usize)
-    (haddr : client.mapping.address = 0#usize)
+    (haddr : client.mapping.address = 0#usize) (linear : client.mapping.linear = 0#u64)
     (hprog : client.programmed = .None) (hchan : client.channel = .None)
     (hroot : client.root.client = 0#u32)
     (hmapfd : 0 ≤ client.map_fd.val) (hgpu : 0 ≤ client.gpu.val) (hrfd : 0 ≤ client.root.fd.val) :
     counter_ops.auto_close_slot_ops cntLogInst s (.Some active) ⦃ res =>
       res.2.2 = .None ∧ res.2.1.closes = s.closes + 3 ⦄ := by
-  cases active with
-  | mk pid src ext pk own =>
-    dsimp only at hown; subst hown
-    unfold counter_ops.auto_close_slot_ops
-    simp only [CoreModels.core.option.Option.is_some, CoreModels.core.option.Option.take, bind_ok]
-    simp [counter_ops.stream_stop_slot_ops, core.option.Option.as_mut,
-      counter_ops.client_stop_periodic_ops, hidle, clean, empty, counter_ops.cleanup_idle_muxes, mux]
-    change ((counter_ops.client_drop_ops cntLogInst s client) >>= _) ⦃ _ ⦄
-    apply spec_bind (client_drop_ops_closes_all_fds s client hidle clean empty haddr hprog hchan hroot hmapfd hgpu hrfd)
-    rintro ⟨_, os1, _⟩ ⟨hcl, _, _, _⟩
-    dsimp only at hcl
-    apply (spec_ok _).mpr
-    exact ⟨rfl, hcl⟩
+  simp [counter_ops.auto_close_slot_ops, CoreModels.core.option.Option.is_some,
+    counter_ops.stream_stop_slot_ops, CoreModels.core.option.Option.as_mut,
+    counter_ops.client_stop_periodic_ops, counter_ops.cleanup_idle_muxes, mux,
+    counter_ops.client_release_ops, counter_ops.client_profiler, counter_ops.close_client_fds,
+    hown, hidle, clean, empty, haddr, linear, hprog, hchan, hroot, hmapfd, hgpu, hrfd,
+    cntLogInst, cntGpuInst]
+
+theorem auto_close_retains_late_release_failure {O : Type} (inst : counter_ops.CounterOs O)
+    (os stopped final : O) (active idle : counter_ops.ActiveState)
+    (client ready pending : counter_ops.ClientState) (rc : I32)
+    (owned : active.owned = .Some client) (after : idle.owned = .Some ready)
+    (stop : counter_ops.stream_stop_slot_ops inst os (.Some active) true = ok (0#i32,stopped,.Some idle))
+    (release : counter_ops.client_release_ops inst stopped ready = ok (rc,final,pending))
+    (failed : rc ≠ 0#i32) :
+    counter_ops.auto_close_slot_ops inst os (.Some active) =
+      ok (rc,final,.Some { idle with owned := .Some pending }) := by
+  simp [counter_ops.auto_close_slot_ops, CoreModels.core.option.Option.is_some,
+    CoreModels.core.option.Option.as_mut, owned, stop, after, release, i32_val_ne_zero failed]
 
 theorem auto_close_slot_ops_empty_noop {O : Type} (inst : counter_ops.CounterOs O) (os : O) :
     counter_ops.auto_close_slot_ops inst os .None ⦃ res => res = (0#i32, os, .None) ⦄ := by
@@ -1506,7 +1507,7 @@ private theorem interval_out_of_range (ns : U64)
 
 theorem prepare_periodic_setup_ops_unknown_mask {O : Type} (inst : counter_ops.CounterOs O)
     (os : O) (p : profiler_ops.RmIds) (v : pma.Variant)
-    (gpcs maxTpc : U32) (masks : Array U32 32#usize) (armed : Array U32 13#usize) (dirty : U32)
+    (gpcs maxTpc : U32) (masks : Array U32 32#usize) (armed : Array U32 13#usize) (dirty : counter_ops.MuxJournal)
     (ns : U64) (required : U32) (bad : required &&& ~~~(PmaProof.supported v) ≠ 0#u32) :
     counter_ops.prepare_periodic_setup_ops inst os p v (gpcs, maxTpc, masks) ns required armed dirty =
       ok (((-95)#i32, 0#usize, 0#u32), os, armed, dirty) := by
@@ -1516,7 +1517,7 @@ theorem prepare_periodic_setup_ops_unknown_mask {O : Type} (inst : counter_ops.C
 
 theorem prepare_periodic_setup_ops_rejects_bad_interval {O : Type} (inst : counter_ops.CounterOs O)
     (os : O) (p : profiler_ops.RmIds) (v : pma.Variant)
-    (gpcs maxTpc : U32) (masks : Array U32 32#usize) (armed : Array U32 13#usize) (dirty : U32) (ns : U64)
+    (gpcs maxTpc : U32) (masks : Array U32 32#usize) (armed : Array U32 13#usize) (dirty : counter_ops.MuxJournal) (ns : U64)
     (required : U32) (top : pma.stream_topology_valid v gpcs maxTpc = ok true)
     (valid : required &&& ~~~(PmaProof.supported v) = 0#u32)
     (bad : ns.val < 50000 ∨ 100000000 < ns.val) :
@@ -1542,7 +1543,7 @@ theorem prepare_periodic_setup_ops_no_armed_units {O : Type} (inst : counter_ops
     (exec : counter_ops.exec_batch_ops inst os p setup true = ok (0#i32, prepared, cleared))
     (zero es errors : SlotErrors) (seq finalSeq : U32)
     (clear : core.array.repeat 13#usize pma.SlotFailure.Insts.CoreCloneClone PmaProof.noFailure = ok zero)
-    (dirty pending : U32)
+    (dirty pending : counter_ops.MuxJournal)
     (mux : counter_ops.program_stream_muxes_ops inst prepared p v (gpcs,maxTpc,masks) required zero 0#u32 dirty = ok (muxBits, muxed, es, seq,pending))
     (n : Usize) (units : counter_ops.program_stream_units_ops inst muxed p v gpcs maxTpc masks muxBits armed es seq =
       ok ((n, 0#u32), programmed, bases, errors, finalSeq))
@@ -1569,7 +1570,7 @@ theorem prepare_periodic_setup_ops_missing_required {O : Type} (inst : counter_o
     (exec : counter_ops.exec_batch_ops inst os p setup true = ok (0#i32, prepared, cleared))
     (zero es errors : SlotErrors) (seq finalSeq : U32)
     (clear : core.array.repeat 13#usize pma.SlotFailure.Insts.CoreCloneClone PmaProof.noFailure = ok zero)
-    (dirty pending : U32)
+    (dirty pending : counter_ops.MuxJournal)
     (mux : counter_ops.program_stream_muxes_ops inst prepared p v (gpcs,maxTpc,masks) required zero 0#u32 dirty = ok (muxBits, muxed, es, seq,pending))
     (n : Usize) (nonzero : bits ≠ 0#u32)
     (missing : required &&& ~~~(PmaProof.armedCounters (PmaProof.routed bits muxBits) &&& PmaProof.supported v) ≠ 0#u32)
@@ -1599,13 +1600,13 @@ theorem prepare_periodic_setup_ops_ready {O : Type} (inst : counter_ops.CounterO
     (exec : counter_ops.exec_batch_ops inst os p setup true = ok (0#i32, prepared, cleared))
     (zero es errors : SlotErrors) (seq finalSeq : U32)
     (clear : core.array.repeat 13#usize pma.SlotFailure.Insts.CoreCloneClone PmaProof.noFailure = ok zero)
-    (dirty pending : U32)
+    (dirty pending : counter_ops.MuxJournal)
     (mux : counter_ops.program_stream_muxes_ops inst prepared p v (gpcs,maxTpc,masks) required zero 0#u32 dirty = ok (muxBits, muxed, es, seq,pending))
     (n : Usize) (nonzero : bits ≠ 0#u32)
     (covered : required &&& ~~~(PmaProof.armedCounters (PmaProof.routed bits muxBits) &&& PmaProof.supported v) = 0#u32)
     (units : counter_ops.program_stream_units_ops inst muxed p v gpcs maxTpc masks muxBits armed es seq =
       ok ((n, bits), programmed, bases, errors, finalSeq))
-    (final : O) (left : U32)
+    (final : O) (left : counter_ops.MuxJournal)
     (clean : counter_ops.clear_muxes_ops inst programmed p v (gpcs,maxTpc,masks) pending
       (PmaProof.routed bits muxBits) = ok (0#i32,final,left))
     : counter_ops.prepare_periodic_setup_ops inst os p v (gpcs, maxTpc, masks) ns required armed dirty =
@@ -1669,13 +1670,13 @@ private theorem control_allowed {α : Type} {owner checked : Bool}
 
 theorem cleanup_idle_muxes_retains_pending {O : Type} (inst : counter_ops.CounterOs O)
     (os final : O) (client : counter_ops.ClientState) (v : pma.Variant)
-    (prof : profiler_ops.RmIds) (rc : I32) (pending : U32)
-    (dirty : client.mux_dirty ≠ 0#u32) (idle : client.stream.streaming = false)
+    (prof : profiler_ops.RmIds) (rc : I32) (pending : counter_ops.MuxJournal)
+    (dirty : client.mux.dirty ≠ 0#u32) (idle : client.stream.streaming = false)
     (empty : client.armed_count = 0#usize) (safe : client.stream.trigger_dirty = false)
     (programmed : client.programmed = .Some v) (ids : counter_ops.client_profiler client.root = ok prof)
     (clear : counter_ops.clear_muxes_ops inst os prof v
-      (client.gpcs,client.max_tpc,client.gpc_masks) client.mux_dirty 0#u32 = ok (rc,final,pending)) :
-    counter_ops.cleanup_idle_muxes inst os client = ok (rc,final,{ client with mux_dirty := pending }) := by
+      (client.gpcs,client.max_tpc,client.gpc_masks) client.mux 0#u32 = ok (rc,final,pending)) :
+    counter_ops.cleanup_idle_muxes inst os client = ok (rc,final,{ client with mux := pending }) := by
   simp [counter_ops.cleanup_idle_muxes, dirty, idle, empty, safe, programmed, ids, clear]
 
 theorem stream_start_slot_ops_rollback {O : Type} (inst : counter_ops.CounterOs O)
@@ -1683,8 +1684,9 @@ theorem stream_start_slot_ops_rollback {O : Type} (inst : counter_ops.CounterOs 
     (client failed cleaned : counter_ops.ClientState) (v : pma.Variant)
     (ns : U64) (required : U32) (rc clear : I32)
     (owned : active.owned = .Some client) (programmed : client.programmed = .Some v)
-    (valid : required &&& ~~~(PmaProof.supported v) = 0#u32)
-    (clean : client.mux_dirty = 0#u32)
+    (feasible : U32) (maskOf : pma.topology_counter_mask v client.gpcs client.max_tpc client.gpc_masks = ok feasible)
+    (valid : required &&& ~~~feasible = 0#u32)
+    (clean : client.mux.dirty = 0#u32)
     (attempt : counter_ops.start_attempt_ops inst os (.Some active) ns required true =
       ok (rc,mid,.Some result)) (bad : rc ≠ 0#i32) (returned : result.owned = .Some failed)
     (cleanup : counter_ops.cleanup_idle_muxes inst mid failed = ok (clear,final,cleaned)) :
@@ -1696,7 +1698,7 @@ theorem stream_start_slot_ops_rollback {O : Type} (inst : counter_ops.CounterOs 
   have mask := congrArg UScalar.val valid
   simp at mask
   simp [counter_ops.stream_start_slot_ops, CoreModels.core.option.Option.as_mut,
-    programmed, PmaProof.supported_exact, lift, mask, clean, attempt, i32_val_ne_zero bad,
+    programmed, maskOf, lift, mask, clean, attempt, i32_val_ne_zero bad,
     returned, cleanup]
 
 theorem auto_close_slot_ops_retains_on_failure {O : Type} (inst : counter_ops.CounterOs O)
@@ -1714,7 +1716,8 @@ theorem stream_start_slot_ops_unsupported {O : Type} (inst : counter_ops.Counter
     (os : O) (active : counter_ops.ActiveState) (client : counter_ops.ClientState)
     (v : pma.Variant) (ns : U64) (required : U32)
     (owned : active.owned = .Some client) (programmed : client.programmed = .Some v)
-    (bad : required &&& ~~~(PmaProof.supported v) ≠ 0#u32) :
+    (feasible : U32) (maskOf : pma.topology_counter_mask v client.gpcs client.max_tpc client.gpc_masks = ok feasible)
+    (bad : required &&& ~~~feasible ≠ 0#u32) :
     counter_ops.stream_start_slot_ops inst os (.Some active) ns required true =
       ok ((-95)#i32, os, .Some active) := by
   cases active
@@ -1722,7 +1725,7 @@ theorem stream_start_slot_ops_unsupported {O : Type} (inst : counter_ops.Counter
   subst owned
   simp at bad
   simp [counter_ops.stream_start_slot_ops, CoreModels.core.option.Option.as_mut,
-    programmed, PmaProof.supported_exact, lift, bad]
+    programmed, maskOf, lift, bad]
 
 theorem start_attempt_ops_unknown_mask (checked : Bool) {O : Type} (inst : counter_ops.CounterOs O)
     (os : O) (active : counter_ops.ActiveState) (client : counter_ops.ClientState)
@@ -2264,8 +2267,8 @@ theorem start_attempt_ops_always_reconciles_before_setup (checked : Bool) {O : T
       confirmedDiscard inst os after client p cur check ∧
       core.array.repeat 13#usize core.U32.Insts.CoreCloneClone 0#u32 = ok empty ∧
       counter_ops.prepare_periodic_setup_ops inst after p v (client.gpcs, client.max_tpc, client.gpc_masks)
-        ns required empty client.mux_dirty = ok ((status, n, idx), prepared, bases,journal) ∧
-      startOutcome inst prepared final { reconciled client cur check with mux_dirty := journal } next v ns idx bases n status rc := by
+        ns required empty client.mux = ok ((status, n, idx), prepared, bases,journal) ∧
+      startOutcome inst prepared final { reconciled client cur check with mux := journal } next v ns idx bases n status rc := by
   cases active
   simp only at owned
   subst owned
@@ -2291,7 +2294,7 @@ theorem start_attempt_ops_always_reconciles_before_setup (checked : Bool) {O : T
   obtain ⟨⟨⟨status, n, idx⟩, prepared, bases,journal⟩, setup, run⟩ := bind_success run
   refine .inr ⟨after, cur, check, empty, status, n, idx, prepared, bases, journal, discard, confirmed, init, setup, ?_⟩
   obtain ⟨⟨last, c, code, kept, dirty, backlog, ts⟩, activation, run⟩ := bind_success run
-  let first := { reconciled client cur check with mux_dirty := journal }
+  let first := { reconciled client cur check with mux := journal }
   have phase : (if status = 0#i32 then
       counter_ops.activate_periodic_stream_ops inst prepared first v ns idx bases n =
         ok ((code, kept, dirty, backlog, ts), last, c)
@@ -2344,8 +2347,8 @@ theorem start_attempt_ops_session_clock (checked : Bool) {O : Type}
       confirmedDiscard inst os before client p initial first ∧
       core.array.repeat 13#usize core.U32.Insts.CoreCloneClone 0#u32 = ok empty ∧
       counter_ops.prepare_periodic_setup_ops inst before p v (client.gpcs, client.max_tpc, client.gpc_masks)
-        ns required empty client.mux_dirty = ok ((0#i32, n, idx), prepared, bases,journal) ∧
-      confirmedDiscard inst prepared after { reconciled client initial first with mux_dirty := journal } p data second ∧
+        ns required empty client.mux = ok ((0#i32, n, idx), prepared, bases,journal) ∧
+      confirmedDiscard inst prepared after { reconciled client initial first with mux := journal } p data second ∧
       next.stream.get = (⟨second.put.bv % client.stream.buf_size.bv⟩ : U64) ∧
       inst.rm_sample_gpu after client.root.fd client.root.client counter_ops.SUB =
         ok ((0#i32, next.stream.min_ts), sampled) ∧
@@ -2367,7 +2370,7 @@ theorem start_attempt_ops_session_clock (checked : Bool) {O : Type}
   rename_i good
   subst status
   obtain ⟨after, data, second, sampled, batch, trigger, reply, confirmed', rfl, sample, fresh, fill, send, _⟩ :=
-    activate_periodic_stream_ops_success inst prepared final { reconciled client initial first with mux_dirty := journal } c p v ns ts idx bases n kept dirty backlog prof activation
+    activate_periodic_stream_ops_success inst prepared final { reconciled client initial first with mux := journal } c p v ns ts idx bases n kept dirty backlog prof activation
   exact ⟨live, peak, prev, now, initial, first, before, empty, n, idx, prepared, bases, journal, data, second, after, sampled,
     batch, trigger, reply, confirmed, init, setup, confirmed', cursor, by rw [clock]; exact sample, fresh, fill, send⟩
 
@@ -2411,10 +2414,10 @@ theorem start_attempt_ops_discard_before_setup (checked : Bool) {O : Type} (inst
     (empty bases : Array U32 13#usize) (n : Usize) (live : n > 0#usize)
     (init : core.array.repeat 13#usize core.U32.Insts.CoreCloneClone 0#u32 = ok empty)
     (prepared : O) (idx : U32) (ready : counter_ops.ClientState) (ts : U64)
-    (journal : U32) (setup : counter_ops.prepare_periodic_setup_ops inst after p v
-      (cleaned.gpcs, cleaned.max_tpc, cleaned.gpc_masks) ns required empty cleaned.mux_dirty =
+    (journal : counter_ops.MuxJournal) (setup : counter_ops.prepare_periodic_setup_ops inst after p v
+      (cleaned.gpcs, cleaned.max_tpc, cleaned.gpc_masks) ns required empty cleaned.mux =
         ok ((0#i32, n, idx), prepared, bases,journal))
-    (activate : counter_ops.activate_periodic_stream_ops inst prepared { cleaned with mux_dirty := journal } v ns idx bases n =
+    (activate : counter_ops.activate_periodic_stream_ops inst prepared { cleaned with mux := journal } v ns idx bases n =
       ok ((0#i32, n, false, false, ts), final, ready)) :
     counter_ops.start_attempt_ops inst os (.Some active) ns required checked =
       ok (0#i32, final, .Some { active with owned := .Some { ready with
@@ -2450,9 +2453,9 @@ theorem start_attempt_ops_retains_rollback (checked : Bool) {O : Type} (inst : c
     (discard : counter_ops.discard_stream_backlog_ops inst os client = ok (0#i32, after, cleaned))
     (init : core.array.repeat 13#usize core.U32.Insts.CoreCloneClone 0#u32 = ok empty)
     (prepared : O) (idx : U32) (count : Usize) (ready : counter_ops.ClientState) (ts : U64)
-    (journal : U32) (setup : counter_ops.prepare_periodic_setup_ops inst after p v
-      (cleaned.gpcs, cleaned.max_tpc, cleaned.gpc_masks) ns required empty cleaned.mux_dirty = ok ((0#i32, count, idx), prepared, bases,journal))
-    (activate : counter_ops.activate_periodic_stream_ops inst prepared { cleaned with mux_dirty := journal } v ns idx bases count =
+    (journal : counter_ops.MuxJournal) (setup : counter_ops.prepare_periodic_setup_ops inst after p v
+      (cleaned.gpcs, cleaned.max_tpc, cleaned.gpc_masks) ns required empty cleaned.mux = ok ((0#i32, count, idx), prepared, bases,journal))
+    (activate : counter_ops.activate_periodic_stream_ops inst prepared { cleaned with mux := journal } v ns idx bases count =
       ok ((rc, n, dirty, backlog, ts), final, ready))
     (error : rc ≠ 0#i32) :
     counter_ops.start_attempt_ops inst os (.Some active) ns required checked =
@@ -2486,11 +2489,11 @@ theorem start_attempt_ops_setup_failure (checked : Bool) {O : Type} (inst : coun
     (prof : counter_ops.client_profiler client.root = ok p)
     (discard : counter_ops.discard_stream_backlog_ops inst os client = ok (0#i32, after, cleaned))
     (init : core.array.repeat 13#usize core.U32.Insts.CoreCloneClone 0#u32 = ok empty)
-    (journal : U32) (setup : counter_ops.prepare_periodic_setup_ops inst after p v
-      (cleaned.gpcs, cleaned.max_tpc, cleaned.gpc_masks) ns required empty cleaned.mux_dirty = ok ((rc, n, idx), final, bases,journal))
+    (journal : counter_ops.MuxJournal) (setup : counter_ops.prepare_periodic_setup_ops inst after p v
+      (cleaned.gpcs, cleaned.max_tpc, cleaned.gpc_masks) ns required empty cleaned.mux = ok ((rc, n, idx), final, bases,journal))
     (error : rc ≠ 0#i32) :
     counter_ops.start_attempt_ops inst os (.Some active) ns required checked =
-      ok (rc, final, .Some { active with owned := .Some (if n > 0#usize then { cleaned with mux_dirty := journal, armed_bases := bases, armed_count := n } else { cleaned with mux_dirty := journal }) }) := by
+      ok (rc, final, .Some { active with owned := .Some (if n > 0#usize then { cleaned with mux := journal, armed_bases := bases, armed_count := n } else { cleaned with mux := journal }) }) := by
   cases active
   simp only at owned
   subst owned
@@ -2616,8 +2619,8 @@ theorem start_attempt_ops_late_stopped_packets {O : Type} (inst : counter_ops.Co
           ok (0#i32, after, check) ∧
       check.overflow = 0#u8 ∧ check.available = 0#u64 ∧ check.put &&& 31#u64 = 0#u64 ∧ check.put = cur.put ∧
       counter_ops.prepare_periodic_setup_ops inst after p v (client.gpcs, client.max_tpc, client.gpc_masks)
-        ns required armed client.mux_dirty = ok ((status, n, idx), prepared, bases,journal) ∧
-      startOutcome inst prepared final { reconciled client cur check with mux_dirty := journal } next v ns idx bases n status rc := by
+        ns required armed client.mux = ok ((status, n, idx), prepared, bases,journal) ∧
+      startOutcome inst prepared final { reconciled client cur check with mux := journal } next v ns idx bases n status rc := by
   rcases start_attempt_ops_always_reconciles_before_setup true inst os final active result
     client next v p ns ticks required rc (fun _ => rfl) owned programmed clean idle stopped drained
     period valid prof run returned with ⟨err, discard, _⟩ |

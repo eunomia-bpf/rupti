@@ -92,14 +92,14 @@ can vary with the linker, sysroot and build directory.
 
 | Check | Result on x86-64 Linux |
 | --- | --- |
-| Byte-identical extraction and proof audit | 2,813 theorems across 27,774 audited declarations |
-| Executable value semantics | 598/598 functions and 230/230 loop definitions and bodies (828/828 total) |
-| Control flow | 2,641 distinct MIR bodies and 34,654 blocks from 44/44 Rust files, 1,215 `Requires` claims in 1,213 theorems |
-| Production code | 33,823 SLOC, including 10,264 verified core (30.35%) and 23,559 native TCB (69.65%) |
-| Native code | 23,446 FFI/C SLOC (2,327 FFI, 20,910 CUPTI, 209 headers) and 113 atomic adapter SLOC |
-| Rust FFI and CUPTI | 1,865 `unsafe` blocks, zero `transmute` uses, maximum cyclomatic complexity 20 |
-| Stream cyclomatic complexity | 13 for `stream_start_slot_ops`, 18 for `start_attempt_ops` and 12 for `discard_stream_backlog_ops` |
-| Rust tests | 50 collector and 3 CUPTI tests, plus 77 standalone OpenRM tests. All 6 PM tests also pass in release mode. |
+| Byte-identical extraction and proof audit | 2,833 theorems across 27,888 audited declarations |
+| Executable value semantics | 604/604 functions and 232/232 loop definitions and bodies (836/836 total) |
+| Control flow | 2,656 distinct MIR bodies and 34,694 blocks from 44/44 Rust files, 1,216 `Requires` claims in 1,214 theorems |
+| Production code | 33,926 SLOC, including 10,321 verified core (30.42%) and 23,605 native TCB (69.58%) |
+| Native code | 23,492 FFI/C SLOC (2,368 FFI, 20,915 CUPTI, 209 headers) and 113 atomic adapter SLOC |
+| Rust FFI and CUPTI | 1,866 `unsafe` blocks, zero `transmute` uses, maximum cyclomatic complexity 20 |
+| Production Rust cyclomatic complexity | Maximum 20, including 10 for `metric_value`, 13 for `stream_start_slot_ops`, 18 for `start_attempt_ops` and 12 for `discard_stream_backlog_ops` |
+| Rust tests | 50 collector and 3 CUPTI tests, plus 81 standalone OpenRM tests. All 6 PM tests also pass in release mode. |
 | Negative tests | 789/789 total, including 371/371 C ABI and DMA cases and 209/209 per CUPTI profile (12 and 13) |
 | Pinned exports | 56 collector functions including all 48 baseline names, 75 versioned CUPTI functions per profile |
 | CUPTI discovery | 36 bases, 53 spellings and 35 formulas. The longest name uses 72 bytes before the NUL. |
@@ -140,8 +140,10 @@ different high words. Each rejects the other's generation with `-ENODEV`
 and preserves its own peak triple.
 
 The OpenRM tests compare all 8,192 slot masks with the packet decoder.
-Slot 11 is the NVLink mux prerequisite for SYS slot 12. Tests reject
-unsupported bits, including L2 hit rate, before any register writes.
+Slot 11 is unused and slot 12 supplies PCIe alone. Tests reject L2 hit
+rate, NVLink and all stall percentages before any register writes.
+The maximum masks are `0x66ff` and `0xf7` (GB20B). With only one active
+TPC the masks shrink to `0x667d` and `0x75` respectively.
 DRAM and LTS total-sector failures exercise rollback and retry with
 a supported subset. A failed shutdown retains the collector, armed
 bases and pending cleanup. A clean retry lets the pending tail drain.
@@ -150,11 +152,11 @@ The GB202 trigger test rejects each enable write in turn, at `0x2b0a24`
 and `0x2b111c`. Both enable bits remain clear, Start returns `-EIO` and
 the test checks both disarm registers for every previously armed unit.
 The tests reject each broadcast mux in turn (6 on GB202, 4 on GB20B,
-10 on GB100 and 6 on GH100) and each of six TPC writes per chip.
+6 on GB100 and 6 on GH100) and both routed TPC writes per chip.
 They check that dependent units receive no arm writes, that
 missing required counters prevent triggering and that an unrelated plan
 still starts. Rejecting all muxes returns `-EIO`. A separate DRAM failure
-combined with a rejected disarm preserves 11 bases. Stop, close and
+combined with a rejected disarm preserves 6 bases. Stop, close and
 restart retry cleanup. Clearing the fault lets each path proceed. Both
 start exports return `-EBUSY` on an active stream with a pending interval,
 preserving the buffer and issuing no register writes.
@@ -168,14 +170,17 @@ bases. An intact retry disables the trigger and clears the armed count.
 The mock applies all 29 unit writes, then reports a count of 28 or 125
 or an ioctl error of `-EBUSY`. A required DRAM slot forces rollback.
 An SM-only plan can start and retains the DRAM base for shutdown.
-With all 12 completions uncertain and no required mask, the trigger stays
-off. A failed disarm retains all 12 bases for retry.
+With all 7 completions uncertain and no required mask, the trigger stays
+off. A failed disarm retains all 7 bases for retry.
 
 A partial-enable regression applies only the first Hopper trigger write,
 returns a short count and checks both disable writes in reverse order.
-A GB100 case applies the first NVLink enable then returns a short reply
-or `-EBUSY`. The collector clears the field and skips later writes in
-that group. A separate rejected cleanup is retried on close.
+A GB100 case applies the PCIe mux write at `0xe6e0b4` before a short
+reply or `-EBUSY`. Rollback restores `0xa55a`. Separate cases restore
+nonzero broadcast and unicast values after rollback, Stop, close and
+retry, and verify no write follows a failed mux read. Injected unmap
+and domain-release failures retain the generation and descriptors.
+The generation-only close fixture tests a failed capability query.
 
 The activation regression commits both Hopper enable writes before returning
 a count of zero. Start reports `-EIO`. The test compares the complete
@@ -374,16 +379,25 @@ The R535 mock rejects forced big pages with status `0x40`. The default
 page attribute `0x2a000000` fixes that failure directly. Both DMA
 allocations keep 128 bytes of storage on each attempt. Inject `0x40`
 or `0x3a` independently to exercise the pre-545 120-byte wire fallback.
-A failed fallback preserves the original status. The credit tests check
-GPC type 2 and logical indices, FBP0 type 1 and SYS0 type 3. Only an
-unsupported pool query permits fallback on error. A failed multidomain
-request must propagate because setting credits replaces previous allocations.
+Both the collector and the probe require a three-digit kernel branch
+below 545 followed by a dot in `/sys/module/nvidia/version`. Repeat with
+a modern branch, a malformed prefix or an unavailable file to check that
+the 128-byte call is the only attempt. A failed fallback preserves the
+original status. The credit tests check
+GPC type 2 and logical indices, FBP0 type 1 and SYS0 type 3. Separate
+pools require positive FBP and SYS capacity, each capped at 16. When
+only total capacity is available, divide it among the active GPCs plus
+FBP and SYS and respect any known pool caps. A failed multidomain
+request propagates because setting credits replaces previous allocations.
 
-The sparse tests enable physical TPCs 1, 3 and 5 on each of two GPCs.
-The sixth group selects physical TPC 5 on all five chips. A separate
-GH100 case disables GPC 0 and rejects any write to a disabled TPC 0,
-including during mapping failure and close. A maximum of ten TPCs
-on GH100 must fail before programming.
+The sparse tests enable TPC 5 on each of two GPCs and check that
+group 1 lands on the second GPC across all five chips. GB202 tests
+disable GPC 0 and select TPCs 1, 3 and 5 or just TPC 1. Initial,
+periodic and release writes must agree on both split banks.
+A GB100 topology with 17 GPCs and ten TPCs per bank must fail before
+any ioctl. The C probe reads the offsets in profile words 4–7.
+Subtract `0x78` to recover each base and add `0x9c` for Stop. GB20B
+uses only words 4 and 5. The first four words are SM0 command pairs.
 
 To reproduce the [register comparison](results.md#periodic-counter-configuration),
 initialize the CUDA 13.0 metrics evaluator separately for GH100, GB100,
@@ -394,10 +408,14 @@ Generate raw counter configuration images for SM_A (domain 32) and
 inspect every pass. Compare the words at +0x50, +0x40, +0x48 and +0x58,
 the group masks and the active fields of `0x424304`. Pair active warps
 with active cycles for the combined SM0 word. Use automatic domain
-selection for LTS, DRAM, PCIe and NVLink. The existing `0x42440c`
+selection for LTS, DRAM, PCIe and NVLink. On GB100 and GB110,
+compare domains 29, 26 and 28 for PCIe, RX and TX. Requesting either
+NVLink dependency in domain 29 returns status 8. Multi-pass stalls,
+L2 hit rate and separate NVLink units are tracked in [#86](https://github.com/eunomia-bpf/rupti/issues/86). The existing `0x42440c`
 enable and unicast address translations are collector setup, outside
-the per-metric mux records. For P2-01, compare periodic DRAM counts
-with known transfer sizes on live hardware before inferring units.
+the per-metric mux records. For P2-01, resolve `dram__bytes.sum` and `dram__sectors.sum`
+on each discrete chip. They share raw dependencies. Compare periodic
+counts with known transfer sizes on live hardware before inferring units.
 
 A separate test injects `-EBUSY` and `-EIO` into DMA shutdown through
 the two auto-close exports. Both failures preserve the mapping, streaming

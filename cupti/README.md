@@ -223,6 +223,9 @@ formulas, up to 127-byte names):
   (`long_scoreboard`, `wait`, `barrier`, `short_scoreboard`,
   `math_pipe_throttle`).
 
+This list describes formula discovery. The periodic backend excludes
+NVLink, stall percentages and L2 hit rate even when a formula resolves.
+
 ### Interpreting memory throughput
 
 `int rupti_pm_peaks(uint32_t ordinal, uint64_t out[3]);` returns DRAM
@@ -239,8 +242,9 @@ handle table returns `CUPTI_ERROR_MAX_LIMIT_REACHED` (12).
 **Owned DMA streams** carry a hardware PTIMER timestamp in each trigger
 packet. When `rupti_pm_peaks` is available, Enable can use
 `rupti_pm_auto_open_peaks` to capture the generation and DRAM rate under
-one lock. A successful atomic open with generation zero triggers one
-immediate `rupti_pm_auto_close` and returns 27. Without the query symbol,
+one lock. A successful atomic open with generation zero returns 27
+and invokes `rupti_pm_auto_close` if available. A generation-only
+provider must return a nonzero identity. Without the query symbol,
 Enable uses `rupti_pm_auto_open` or returns 27 if that is missing too.
 If another collector appeared after the snapshot probe, atomic open
 returns `-EEXIST` without writing the output. Enable and GetCounterAvailability
@@ -269,6 +273,8 @@ pending, even when the close itself reported `-ENODEV`.
 
 Both auto-close exports stop an owned DMA stream before teardown. A stop
 failure preserves the DMA mapping and generation for another close attempt.
+If a later release step fails, close retains the descriptors and generation
+and retries from the first unfinished step.
 
 Start rechecks identity before allocating the ring, including after the
 final Decode. Only a missing query symbol permits an unidentified legacy
@@ -338,10 +344,11 @@ the collector retains its base for rollback and shutdown. Start passes
 the plan mask as the fourth argument to `rupti_pm_stream_start_gen`.
 LTS sectors require unit 10. Single-pass sampling excludes bit 8
 (`lts__t_sector_hit_rate.pct`) because total sectors and hits require
-different selectors. Unit 12 supplies PCIe. Slot 11 qualifies NVLink
-on GB100/GB110 only. PCIe-only plans skip those NVLink writes.
-The collector clears unused mux fields in reverse order and retries
-failed cleanup before releasing the collector.
+different selectors. Unit 12 supplies PCIe. Slot 11 is unused.
+Each first mux write requires a successful read. Rollback, Stop and close
+restore the original masked bits in reverse order. Late release failures
+retain ownership for retry. A failed capability query also schedules
+cleanup for providers exporting only generation-checked close.
 DRAM slots 3, 9 and 10 all require unit 9. Unknown bits return
 `-EOPNOTSUPP` before programming. When a required counter is missing,
 the backend attempts to disarm all recorded bases and skips activation.
@@ -591,42 +598,48 @@ Unsupported sources and denied access return errors. FECS collection remains a
 separate collector operation.
 
 When the backend exports `rupti_pm_supported_counters`, availability
-intersects the provider mask with the chip mask for the open generation.
+intersects the provider mask with the capabilities of the open topology.
 Legacy providers retain their snapshot capabilities. Start also checks
 the mask against the units that armed successfully.
 
 | Periodic backend | Mask | SYS events | Discrete DRAM |
 | --- | --- | --- | --- |
-| GH100 | `0xfe6ff` | PCIe read/write | Yes |
-| GB100, GB110 | `0xffeff` | PCIe read/write and NVLink RX/TX | Yes |
-| GB202 | `0xfe6ff` | PCIe read/write | Yes |
-| GB20B | `0xf80f7` | None | No |
+| GH100 | `0x66ff` | PCIe read/write | Yes |
+| GB100, GB110 | `0x66ff` | PCIe read/write | Yes |
+| GB202 | `0x66ff` | PCIe read/write | Yes |
+| GB20B | `0xf7` | None | No |
 
+These masks assume two active TPCs. With one, the second TPC group
+is absent and bits 1 and 7 disappear (`0x667d` or `0x75`).
 The PMM banks follow physical selectors on sparse Hopper and Blackwell
-devices. The single-pass sampler observes selected TPCs and partitions.
-Additional stall components and whole-device `.sum` scaling remain
-open in [#86](https://github.com/eunomia-bpf/rupti/issues/86). DRAM
+devices. GB100/GB110 uses PCIe signal `0x1617` alone at `0x24c000`.
+NVLink RX and TX require separate units `0x59` and `0x58`. Stall
+percentages need every signal group and an active-warps denominator
+from the same TPC population. Periodic Start rejects bits 8, 11–12
+and 15–19 before writing registers. Multi-pass L2 hit rate and stalls,
+separate NVLink collection and device-wide sums remain open in
+[#86](https://github.com/eunomia-bpf/rupti/issues/86). DRAM
 byte versus sector scaling awaits a live transfer measurement.
 
-The [verification results](../docs/verification.md) cover 598/598 core
-functions (828/828 including 230 loop definitions and bodies), with
-2,813 theorems across 27,774 audited declarations.
-Control-flow checks span 2,641 MIR bodies and 34,654 blocks in 44/44
-Rust files, with 1,215 `Requires` claims in 1,213 theorems.
-The [source budget](../tests/budget.sh) counts 33,823 production
-SLOC. The verified core accounts for 10,264 (30.35%) and the native
-TCB for 23,559 (69.65%). The latter includes 113 atomic adapter SLOC
-and 23,446 FFI/C SLOC (2,327 FFI, 20,910 CUPTI and 209 headers).
+The [verification results](../docs/verification.md) cover 604/604 core
+functions (836/836 including 232 loop definitions and bodies), with
+2,833 theorems across 27,888 audited declarations.
+Control-flow checks span 2,656 MIR bodies and 34,694 blocks in 44/44
+Rust files, with 1,216 `Requires` claims in 1,214 theorems.
+The [source budget](../tests/budget.sh) counts 33,926 production
+SLOC. The verified core accounts for 10,321 (30.42%) and the native
+TCB for 23,605 (69.58%). The latter includes 113 atomic adapter SLOC
+and 23,492 FFI/C SLOC (2,368 FFI, 20,915 CUPTI and 209 headers).
 The C ABI exports 56 functions, including all 48 baseline symbols.
 Each CUPTI profile exports 75.
-Rust FFI and CUPTI contain 1,865 `unsafe` blocks and zero `transmute` uses.
-Their maximum cyclomatic complexity is 20. In the core, `stream_start_slot_ops`
+Rust FFI and CUPTI contain 1,866 `unsafe` blocks and zero `transmute` uses.
+Maximum cyclomatic complexity across production Rust is 20. In the core, `stream_start_slot_ops`
 scores 13, `start_attempt_ops` scores 18 and `discard_stream_backlog_ops` scores 12.
 Hardware timing and driver behavior require separate checks on live GPUs.
 
 ## Checks
 
-All 77 standalone OpenRM tests pass. The native suites pass 371/371 C ABI
+All 81 standalone OpenRM tests pass. The native suites pass 371/371 C ABI
 and DMA negative cases and 209/209 cases for each of CUPTI 12 and 13.
 `tests/cupti.sh` runs the two profiles with a simulated driver, exercises
 late loading and preload with both graph modes, checks symbol versions, and measures a pinned

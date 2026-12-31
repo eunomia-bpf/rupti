@@ -17,6 +17,39 @@ extern "C" {
     pub(super) fn dlclose(handle: *mut core::ffi::c_void) -> i32;
 }
 
+/// Read the running kernel module's branch, independent of the userspace CUDA version.
+pub(super) fn driver_prefix() -> [u8; 4] {
+    #[cfg(target_arch = "x86_64")]
+    const OPENAT: usize = 257;
+    #[cfg(target_arch = "aarch64")]
+    const OPENAT: usize = 56;
+    #[cfg(target_arch = "x86_64")]
+    const READ: usize = 0;
+    #[cfg(target_arch = "aarch64")]
+    const READ: usize = 63;
+    let mut prefix = [0; 4];
+    // O_RDONLY | O_CLOEXEC. A missing or short version cannot select the legacy ABI.
+    unsafe {
+        let path = c"/sys/module/nvidia/version";
+        let fd = syscall(
+            OPENAT,
+            (-100isize) as usize,
+            path.as_ptr() as usize,
+            0x80000,
+        );
+        if fd >= 0 {
+            syscall(
+                READ,
+                fd as usize,
+                prefix.as_mut_ptr() as usize,
+                prefix.len(),
+            );
+            close(fd as i32);
+        }
+    }
+    prefix
+}
+
 #[cfg(target_arch = "x86_64")]
 pub(super) const IOCTL: usize = 16;
 #[cfg(target_arch = "aarch64")]
