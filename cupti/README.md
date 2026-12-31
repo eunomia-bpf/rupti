@@ -67,12 +67,14 @@ Both profiles reset these settings on successful finalization.
   5 ms. Stop and finalization try to join up to 200 times, sleeping 1 ms
   only on a busy result. A failed join returns 12 and retains the handle
   and library reference for retry. A worker cannot join itself.
-  On Linux 4.14 and later, `MADV_WIPEONFORK` clears a marker before child
-  handlers run. Initialization also registers a child-only `pthread_atfork`
-  handler for older kernels and QEMU linux-user before 8.0, even if
-  `madvise` reports success. Either path disables collection in the child
-  without a system call on dispatch. Only the marker covers raw
-  `clone(SIGCHLD)` and child handlers registered before this library.
+  Initialization first requests `MADV_WIPEONFORK`, then requires a
+  child-only `pthread_atfork` handler. A foreign owner PID or failed
+  handler registration disables collection even if `madvise` succeeds.
+  Linux 4.14 and later can wipe the marker before any child code runs.
+  Only a working wipe covers raw `clone(SIGCHLD)` and earlier child
+  handlers. Without a wipe, as on older kernels or QEMU linux-user
+  before 8.0, the handler disables collection before `fork()` returns.
+  Dispatch checks the marker and generation without a system call.
   Child finalization returns 12 without touching the parent thread handle
   or waiting for a TLS key. Child errors bypass storage and
   `cuptiGetLastError` returns zero.
@@ -849,8 +851,8 @@ is a separate follow-up.
 
 The [verification results](../docs/verification.md) cover 639/639 core
 functions (893/893 including 254 loop definitions and bodies), with
-3,071 theorems across 30,138 audited declarations.
-Control-flow checks span 2,773 MIR bodies and 36,519 blocks in 45/45
+3,072 theorems across 30,140 audited declarations.
+Control-flow checks span 2,773 MIR bodies and 36,516 blocks in 45/45
 Rust files, with 1,273 `Requires` claims in 1,271 theorems.
 The [source budget](../tests/budget.sh) counts 35,410 production
 SLOC. The verified core accounts for 10,906 (30.80%) and the native

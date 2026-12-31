@@ -94,9 +94,9 @@ can vary with the linker, sysroot and build directory.
 
 | Check | Result on x86-64 Linux |
 | --- | --- |
-| Byte-identical extraction and proof audit | 3,071 theorems across 30,138 audited declarations |
+| Byte-identical extraction and proof audit | 3,072 theorems across 30,140 audited declarations |
 | Executable value semantics | 639/639 functions and 254/254 loop definitions and bodies (893/893 total) |
-| Control flow | 2,773 distinct MIR bodies and 36,519 blocks from 45/45 Rust files, 1,273 `Requires` claims in 1,271 theorems |
+| Control flow | 2,773 distinct MIR bodies and 36,516 blocks from 45/45 Rust files, 1,273 `Requires` claims in 1,271 theorems |
 | Production code | 35,410 SLOC, including 10,906 verified core (30.80%) and 24,504 native TCB (69.20%) |
 | Native code | 24,391 FFI/C SLOC (2,457 FFI, 21,723 CUPTI, 211 headers) and 113 atomic adapter SLOC |
 | Rust FFI and CUPTI | 1,927 `unsafe` blocks, zero `transmute` uses, maximum cyclomatic complexity 20 |
@@ -127,6 +127,10 @@ must still stop the worker and flush manually. Linux 4.14 and later can
 wipe a `MADV_WIPEONFORK` marker before child code runs. On older kernels
 and QEMU linux-user before 8.0, the child-only `pthread_atfork` handler
 covers ordinary `fork()` even if the wipe request silently succeeds.
+Both profiles require successful handler registration. To test failure,
+make `madvise` return zero without wiping the page and have glibc's
+`__register_atfork` return `ENOMEM` when the profile loads. Both flush
+calls must then return 12 in the parent as well as the child.
 Dispatch checks the marker and generation without system calls.
 
 `tests/cupti.sh` builds public and private simulated driver cases for each
