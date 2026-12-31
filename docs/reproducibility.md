@@ -94,9 +94,9 @@ can vary with the linker, sysroot and build directory.
 
 | Check | Result on x86-64 Linux |
 | --- | --- |
-| Byte-identical extraction and proof audit | 3,075 theorems across 30,259 audited declarations |
+| Byte-identical extraction and proof audit | 3,075 theorems across 30,265 audited declarations |
 | Executable value semantics | 642/642 functions and 254/254 loop definitions and bodies (896/896 total) |
-| Control flow | 2,805 distinct MIR bodies and 37,108 blocks from 45/45 Rust files, 1,273 `Requires` claims in 1,271 theorems |
+| Control flow | 2,808 distinct MIR bodies and 37,119 blocks from 45/45 Rust files, 1,273 `Requires` claims in 1,271 theorems |
 | Production code | 35,410 SLOC, including 10,906 verified core (30.80%) and 24,504 native TCB (69.20%) |
 | Native code | 24,391 FFI/C SLOC (2,457 FFI, 21,723 CUPTI, 211 headers) and 113 atomic adapter SLOC |
 | Rust FFI and CUPTI | 1,927 `unsafe` blocks, zero `transmute` uses, maximum cyclomatic complexity 20 |

@@ -2278,6 +2278,22 @@ fn on_api_enter(
     }
 }
 
+fn maybe_runtime_graph_update(
+    norm_cbid: u32,
+    rc: c_int,
+    params: *const c_void,
+    tls: *mut EtblTls,
+) -> bool {
+    let Some(drv_id) = hw_stamp::etbl_runtime_graph_update_to_driver(norm_cbid) else {
+        return false;
+    };
+    if !unsafe { (*tls).update_driver } {
+        update_end(drv_id, params, rc, tls);
+    }
+    unsafe { (*tls).update_driver = false };
+    true
+}
+
 fn runtime_exit_hooks(
     cbid: u32,
     norm_cbid: u32,
@@ -2289,11 +2305,7 @@ fn runtime_exit_hooks(
         graph_end_launch(rc);
         return;
     }
-    if let Some(drv_id) = hw_stamp::etbl_runtime_graph_update_to_driver(norm_cbid) {
-        if !unsafe { (*tls).update_driver } {
-            update_end(drv_id, params, rc, tls);
-        }
-        unsafe { (*tls).update_driver = false };
+    if maybe_runtime_graph_update(norm_cbid, rc, params, tls) {
         return;
     }
     if unsafe { (*tls).depth } != 1 {

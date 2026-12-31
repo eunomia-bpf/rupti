@@ -855,8 +855,8 @@ is a separate follow-up.
 
 The [verification results](../docs/verification.md) cover 642/642 core
 functions (896/896 including 254 loop definitions and bodies), with
-3,075 theorems across 30,259 audited declarations.
-Control-flow checks span 2,805 MIR bodies and 37,108 blocks in 45/45
+3,075 theorems across 30,265 audited declarations.
+Control-flow checks span 2,808 MIR bodies and 37,119 blocks in 45/45
 Rust files, with 1,273 `Requires` claims in 1,271 theorems.
 The [source budget](../tests/budget.sh) counts 35,410 production
 SLOC. The verified core accounts for 10,906 (30.80%) and the native

@@ -2730,23 +2730,23 @@ theorem graphs_etbl_upd_node_in_alloc_before_lock :
 
 theorem graphs_etbl_upd_node_lock_before_meta :
     Requires «cupti_graphs_etbl_graph_update_node» 11 "rupti_cupti::graphs::graph_metadata" "rupti_cupti::graphs::graph_lock" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 86] (by decide +kernel) (by decide +kernel)
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 46] (by decide +kernel) (by decide +kernel)
 
 theorem graphs_etbl_upd_node_lock_before_dyn_upd :
     Requires «cupti_graphs_etbl_graph_update_node» 18 "rupti_cupti::dyn_graph::dyn_update_node" "rupti_cupti::graphs::graph_lock" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 86] (by decide +kernel) (by decide +kernel)
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 46] (by decide +kernel) (by decide +kernel)
 
 theorem graphs_etbl_upd_node_lock_before_hw_kp :
-    Requires «cupti_graphs_etbl_graph_update_node» 32 "rupti_cupti::graphs::update_hw_kernel_node" "rupti_cupti::graphs::graph_lock" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 86] (by decide +kernel) (by decide +kernel)
+    Requires «cupti_graphs_etbl_graph_update_node» 23 "rupti_cupti::graphs::update_hw_kernel_node" "rupti_cupti::graphs::graph_lock" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 46] (by decide +kernel) (by decide +kernel)
 
 theorem graphs_etbl_upd_node_lock_before_child :
-    Requires «cupti_graphs_etbl_graph_update_node» 55 "rupti_cupti::graphs::graph_update_child" "rupti_cupti::graphs::graph_lock" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 86] (by decide +kernel) (by decide +kernel)
+    Requires «cupti_graphs_etbl_graph_update_node» 28 "rupti_cupti::graphs::graph_update_child" "rupti_cupti::graphs::graph_lock" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 46] (by decide +kernel) (by decide +kernel)
 
 theorem graphs_etbl_upd_node_gen_before_unlock_slot :
-    Requires «cupti_graphs_etbl_graph_update_node» 77 "rupti_cupti::graphs::graph_unlock_idx" "rupti_cupti::qmd::qmd_bump_cache_gen" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 79, 86] (by decide +kernel) (by decide +kernel)
+    Requires «cupti_graphs_etbl_graph_update_node» 37 "rupti_cupti::graphs::graph_unlock_idx" "rupti_cupti::qmd::qmd_bump_cache_gen" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 39, 46] (by decide +kernel) (by decide +kernel)
 
 theorem graphs_upd_hw_kp_read_before_null :
     Requires «cupti_graphs_update_hw_kernel_node» 3 "core::ptr::mut_ptr::is_null" "core::ptr::read_unaligned" :=

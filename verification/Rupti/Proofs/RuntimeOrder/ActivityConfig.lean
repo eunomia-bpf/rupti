@@ -591,7 +591,7 @@ theorem activity_runtime_graph_launch :
     blockMatches g 0 "Switch" [1, 2] ["311u32: bb1, 312u32: bb1"] ∧
     blockMatches g 1 "Goto" [3] ["_6 = const true"] ∧
     blockMatches g 3 "Switch" [4, 6] ["if move _6"] ∧
-    blockMatches g 4 "rupti_cupti::etbl::graph_end_launch" [5, 75]
+    blockMatches g 4 "rupti_cupti::etbl::graph_end_launch" [5, 72]
       ["_8 = copy rc", "graph_end_launch(move _8)"] := by
   decide +kernel
 

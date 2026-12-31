@@ -2303,6 +2303,36 @@ pub(crate) unsafe fn etbl_graph_update_commit(
     unlock_graph_busy();
 }
 
+#[inline]
+fn is_kernel_update_target(g: &GraphEntry, id: u32, value: *const c_void) -> bool {
+    !value.is_null()
+        && (id == 538 || id == 692)
+        && (g.hardware || g.has_ts || g.core.state.exec != 0)
+}
+
+unsafe fn update_other_graph_node(
+    g: &mut GraphEntry,
+    target: u64,
+    node_or_graph: *mut c_void,
+    value: *const c_void,
+    id: u32,
+    full: bool,
+) {
+    if g.hardware && !value.is_null() {
+        if id == 562 {
+            unsafe { update_hw_memcpy_node(g, target, value) };
+        } else if id == 563 {
+            unsafe { update_hw_memset_node(g, target, value) };
+        }
+    } else if full && !g.hardware && g.dyn_stamps.is_null() {
+        if g.has_ts || g.core.state.exec != 0 {
+            unsafe { update_stamp_graph_full(g, node_or_graph) };
+        } else {
+            g.invalid = true;
+        }
+    }
+}
+
 pub(crate) unsafe fn etbl_graph_update_node(
     exec: *mut c_void,
     node_or_graph: *mut c_void,
@@ -2321,25 +2351,12 @@ pub(crate) unsafe fn etbl_graph_update_node(
             unsafe { graph_metadata(g, node_or_graph) };
         } else if !g.dyn_stamps.is_null() && !full && id != 714 {
             unsafe { dyn_update_node(g.dyn_stamps, id, target, value) };
-        } else if (g.hardware || g.has_ts || g.core.state.exec != 0)
-            && (id == 538 || id == 692)
-            && !value.is_null()
-        {
+        } else if is_kernel_update_target(g, id, value) {
             unsafe { update_hw_kernel_node(g, target, value) };
-        } else if g.hardware && id == 562 && !value.is_null() {
-            unsafe { update_hw_memcpy_node(g, target, value) };
-        } else if g.hardware && id == 563 && !value.is_null() {
-            unsafe { update_hw_memset_node(g, target, value) };
         } else if g.hardware && id == 586 {
-            unsafe {
-                graph_update_child(g, target, value.cast_mut());
-            }
-        } else if full && !g.hardware && g.dyn_stamps.is_null() {
-            if g.has_ts || g.core.state.exec != 0 {
-                unsafe { update_stamp_graph_full(g, node_or_graph) };
-            } else {
-                g.invalid = true;
-            }
+            unsafe { graph_update_child(g, target, value.cast_mut()) };
+        } else {
+            unsafe { update_other_graph_node(g, target, node_or_graph, value, id, full) };
         }
         qmd_bump_cache_gen();
         graph_unlock_idx(idx);

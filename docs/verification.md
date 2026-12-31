@@ -8,13 +8,13 @@ by `cfg(charon)`. Both builds call the same reservation, ordering, admission,
 epoch and graph planning functions. The native adapter still issues the
 atomic instructions. Extraction does not translate C, assembly or driver calls.
 
-The build checks **3,075 theorems** across **30,259 audited declarations**.
+The build checks **3,075 theorems** across **30,265 audited declarations**.
 
 - **Executable value semantics** cover **642/642 production functions**
   (**896/896** including 254 generated loop definitions and bodies). All 16
   modules under `src/core/` and the native atomic adapter forbid unsafe code.
-- **Control-flow dominance** covers **2,805 distinct MIR bodies** and
-  **37,108 blocks** across
+- **Control-flow dominance** covers **2,808 distinct MIR bodies** and
+  **37,119 blocks** across
   **45/45 production Rust files** under `src/` and `cupti/src/`, including all
   **7 files** in `src/ffi/`. [RuntimeOrder.lean](../verification/Rupti/RuntimeOrder.lean)
   and its [imported modules](../verification/Rupti/Proofs/RuntimeOrder) contain **1,273** kernel-checked `Requires` claims in **1,271** theorems.

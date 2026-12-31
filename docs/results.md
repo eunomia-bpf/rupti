@@ -29,11 +29,11 @@ to any later revision.
 
 | Check | Result |
 | --- | --- |
-| Lean audit | 3,075 theorems across 30,259 audited declarations. Zero proof holes. Only `propext`, `Classical.choice` and `Quot.sound` were allowed. |
+| Lean audit | 3,075 theorems across 30,265 audited declarations. Zero proof holes. Only `propext`, `Classical.choice` and `Quot.sound` were allowed. |
 | Extraction and mutation tests | The generated files matched byte for byte. All three original proofs passed and all three mutations were rejected. |
 | Module checks | All 59 compiled module hashes matched. The largest observed peak RSS was 7,967,956 KiB (7.60 GiB) for `RuntimeOrder/Ownership.lean`. The two activity configuration modules used 2,855,648 KiB (core) and 5,302,784 KiB (runtime). |
 | Extracted functions | 642/642 production, 896/896 including 254 loop definitions and bodies |
-| Control flow | 2,805 MIR bodies and 37,108 blocks across 45/45 Rust files, 1,273 `Requires` claims in 1,271 theorems |
+| Control flow | 2,808 MIR bodies and 37,119 blocks across 45/45 Rust files, 1,273 `Requires` claims in 1,271 theorems |
 | Production code | 35,410 SLOC, including 10,906 verified core (30.80%) and 24,504 native TCB (69.20%) |
 | Native code | 24,391 FFI/C SLOC (2,457 FFI, 21,723 CUPTI, 211 headers) and 113 atomic adapter SLOC |
 | Rust FFI and CUPTI | 1,927 `unsafe` blocks, zero `transmute` uses, maximum cyclomatic complexity 20 |
