@@ -286,6 +286,7 @@ pub struct DynStamps {
     kcount: u32,
     kernels: *mut DynKernel,
     raw: *mut u64,
+    cached: u64,
     ring: StampRing,
     work: [Work; DYN_BANKS],
     history: [*mut Work; DYN_BANKS],
@@ -304,6 +305,7 @@ impl DynStamps {
             kcount: 0,
             kernels: null_mut(),
             raw: null_mut(),
+            cached: 0,
             ring: StampRing {
                 head: 0,
                 pending: 0,
@@ -1091,11 +1093,17 @@ unsafe fn release_module_ref(m_ptr: *const DynModuleSlot, fns: &DynDriverFns, ca
     }
 }
 
+// Each ready bank can outlive a scoped drain. Keep its copied timestamps and
+// one delivery bit per node together in the anonymous mapping.
+fn row_words(slots: u32, nodes: u32) -> usize {
+    slots as usize + (nodes as usize).div_ceil(64)
+}
+
 unsafe fn release_stamps_slot(ds_ptr: *mut DynStamps) {
     let d = unsafe { &mut *ds_ptr };
     if !d.kernels.is_null() {
         let bytes = (d.kcount as usize) * size_of::<DynKernel>()
-            + (d.row_slots as usize) * size_of::<u64>();
+            + DYN_BANKS * row_words(d.row_slots, d.kcount) * size_of::<u64>();
         unsafe { ffi::munmap_anon(d.kernels.cast(), bytes) };
     }
     *d = DynStamps::empty();
@@ -1153,7 +1161,7 @@ unsafe fn alloc_stamps(
     ds.hw_ring_idx = spec.hw_ring_idx;
 
     let km_bytes = (spec.wcount as usize) * size_of::<DynKernel>()
-        + (spec.row_slots as usize) * size_of::<u64>();
+        + DYN_BANKS * row_words(spec.row_slots, spec.wcount) * size_of::<u64>();
     let km = ffi::mmap_anon(km_bytes);
     if km.is_null() {
         unsafe { free_partial(ds_ptr, fns) };
@@ -1430,6 +1438,7 @@ unsafe fn wire_end_markers(
 
 unsafe fn forget_bank(ds: &mut DynStamps, bank: usize) {
     let bank = bank & (DYN_BANKS - 1);
+    ds.cached &= !(1 << bank);
     let h = ds.history[bank];
     if !h.is_null() {
         unsafe { ffi::munmap_anon(h.cast(), (ds.kcount as usize) * size_of::<Work>()) };
@@ -1437,16 +1446,40 @@ unsafe fn forget_bank(ds: &mut DynStamps, bank: usize) {
     }
 }
 
-unsafe fn emit_bank_records(ds: &DynStamps, bank: usize, mod_offset: i64) {
+unsafe fn copy_bank(ds: &DynStamps, bank: usize, raw: *mut u64, copy: CopyDtoHFn) -> bool {
+    let Some(off) = hw_stamp::graph_stamp_offset(bank, 0, ds.row_slots as usize) else {
+        return false;
+    };
+    let src = ds.gpu + ((1 + off) * size_of::<u64>()) as u64;
+    let bytes = ds.row_slots as usize * size_of::<u64>();
+    (unsafe { copy(raw.cast(), src, bytes) }) == 0
+}
+
+// Return true once the bank can retire. Resolve the same snapshot, context
+// and stream for selection and emission, including the launch-stream fallback.
+unsafe fn emit_bank_records(
+    ds: &mut DynStamps,
+    bank: usize,
+    mod_offset: i64,
+    filter: (u32, u32),
+    copy: Option<CopyDtoHFn>,
+) -> bool {
     let bank = bank & (DYN_BANKS - 1);
     let launch = &ds.work[bank];
     let lmask = ds.launch_mask[bank];
     if lmask == 0 {
-        return;
+        return true;
     }
     let hist = ds.history[bank];
-    let mut k = 0usize;
-    while k < ds.kcount as usize {
+    let raw = unsafe { ds.raw.add(bank * row_words(ds.row_slots, ds.kcount)) };
+    let delivered = unsafe { raw.add(ds.row_slots as usize) };
+    let mut retained = false;
+    for k in 0..ds.kcount as usize {
+        let word = unsafe { delivered.add(k / 64) };
+        let bit = 1u64 << (k % 64);
+        if ds.cached & (1 << bank) != 0 && unsafe { *word } & bit != 0 {
+            continue;
+        }
         let dk = unsafe { &*ds.kernels.add(k) };
         let mut w = if hist.is_null() {
             dk.work
@@ -1454,41 +1487,55 @@ unsafe fn emit_bank_records(ds: &DynStamps, bank: usize, mod_offset: i64) {
             unsafe { *hist.add(k) }
         };
         let orig_kind = w.kind;
-        if graph::dyn_kind_enabled(orig_kind, launch.kind, lmask) {
-            let mut s_raw: u64 = 0;
-            let n_start = (dk.n_start as usize).min(DYN_MAX_FANIN);
-            let mut m = 0usize;
-            while m < n_start {
-                let v = unsafe { *ds.raw.add(dk.start_slots[m] as usize) };
-                if v > s_raw {
-                    s_raw = v;
-                }
-                m += 1;
-            }
-            let e_raw = unsafe { *ds.raw.add(dk.end_slot as usize) };
-            let saved_graph = w.graph;
-            let strm = if w.stream != 0 {
-                w.stream
-            } else {
-                launch.stream
-            };
-            graph_work_rs(&mut w, launch, launch.id, strm);
-            if saved_graph != 0 {
-                w.graph = saved_graph;
-            }
-            if orig_kind == 1 || orig_kind == 2 {
-                w.kind = orig_kind;
-            }
-            if ds.hw_ring_idx >= 0 {
-                if !(unsafe { timing::hw_emit_raw_rs(ds.hw_ring_idx as usize, s_raw, e_raw, &w) }) {
-                    ffi::dyn_lost_graph();
-                }
-            } else if let Some((sa, ea)) = graph::dyn_resolve_timestamps(s_raw, e_raw, mod_offset) {
-                emit_work_rs(&w, sa, ea, 0);
-            }
+        if !graph::dyn_kind_enabled(orig_kind, launch.kind, lmask) {
+            continue;
         }
-        k += 1;
+        let strm = if w.stream != 0 {
+            w.stream
+        } else {
+            launch.stream
+        };
+        if !crate::buffers::selected(filter, (launch.context, strm)) {
+            retained = true;
+            continue;
+        }
+        if ds.cached & (1 << bank) == 0 {
+            if !copy.is_some_and(|f| unsafe { copy_bank(ds, bank, raw, f) }) {
+                ffi::dyn_lost_graph();
+                return true;
+            }
+            unsafe { delivered.write_bytes(0, (ds.kcount as usize).div_ceil(64)) };
+            ds.cached |= 1 << bank;
+        }
+        unsafe { *word |= bit };
+        let mut s_raw: u64 = 0;
+        let n_start = (dk.n_start as usize).min(DYN_MAX_FANIN);
+        let mut m = 0usize;
+        while m < n_start {
+            let v = unsafe { *raw.add(dk.start_slots[m] as usize) };
+            if v > s_raw {
+                s_raw = v;
+            }
+            m += 1;
+        }
+        let e_raw = unsafe { *raw.add(dk.end_slot as usize) };
+        let saved_graph = w.graph;
+        graph_work_rs(&mut w, launch, launch.id, strm);
+        if saved_graph != 0 {
+            w.graph = saved_graph;
+        }
+        if orig_kind == 1 || orig_kind == 2 {
+            w.kind = orig_kind;
+        }
+        if ds.hw_ring_idx >= 0 {
+            if !(unsafe { timing::hw_emit_raw_rs(ds.hw_ring_idx as usize, s_raw, e_raw, &w) }) {
+                ffi::dyn_lost_graph();
+            }
+        } else if let Some((sa, ea)) = graph::dyn_resolve_timestamps(s_raw, e_raw, mod_offset) {
+            emit_work_rs(&w, sa, ea, 0);
+        }
     }
+    !retained
 }
 
 unsafe fn strip_injected_sc(sc: &mut DynScratch) {
@@ -1626,34 +1673,21 @@ unsafe fn drain_selected(ds_ptr: *mut DynStamps, filter: (u32, u32)) {
     let head = ds.ring.head;
     for j in 0..count {
         let bank = (head.wrapping_add(j) as usize) & (DYN_BANKS - 1);
-        let w = &ds.work[bank];
-        if ds.launch_mask[bank] != 0 && !crate::buffers::selected(filter, (w.context, w.stream)) {
+        if !unsafe {
+            emit_bank_records(
+                ds,
+                bank,
+                mdata.offset,
+                filter,
+                entered.then_some(fns.copy_stamps),
+            )
+        } {
             continue;
-        }
-        let mut ok = false;
-        if entered {
-            if let Some(off) = hw_stamp::graph_stamp_offset(bank, 0, ds.row_slots as usize) {
-                let src =
-                    ds.gpu + (size_of::<u64>() as u64) + (off as u64) * (size_of::<u64>() as u64);
-                if unsafe {
-                    (fns.copy_stamps)(
-                        ds.raw.cast(),
-                        src,
-                        (ds.row_slots as usize) * size_of::<u64>(),
-                    )
-                } == 0
-                {
-                    unsafe { emit_bank_records(ds, bank, mdata.offset) };
-                    ok = true;
-                }
-            }
-        }
-        if !ok {
-            ffi::dyn_lost_graph();
         }
         unsafe { forget_bank(ds, bank) };
         ds.launch_mask[bank] = 0;
-        if ds.ring.head == head.wrapping_add(j) {
+        // The head and bank are both physical indices, including 63 -> 0.
+        if ds.ring.head as usize == bank {
             timing::stamp_shift_rs(&mut ds.ring, false);
         }
     }
@@ -1712,10 +1746,11 @@ pub(crate) unsafe fn dyn_poll(ds_ptr: *mut DynStamps, release: bool, filter: (u3
     unsafe { drain_selected(ds_ptr, filter) };
     if release {
         let ds = unsafe { &mut *ds_ptr };
-        ffi::dyn_count_drops(ds.ring.pending as usize);
+        ffi::dyn_count_drops(ds.launch_mask.iter().filter(|&&mask| mask != 0).count());
         while ds.ring.pending != 0 {
             let bank = (ds.ring.head as usize) & (DYN_BANKS - 1);
             unsafe { forget_bank(ds, bank) };
+            ds.launch_mask[bank] = 0;
             timing::stamp_shift_rs(&mut ds.ring, false);
         }
     }
@@ -1731,7 +1766,7 @@ pub(crate) unsafe fn dyn_hw_ring_idx(ds_ptr: *const DynStamps) -> c_int {
 
 unsafe fn clear_stamps_banks(ds_ptr: *mut DynStamps) -> (u64, *mut AtomicU64) {
     let ds = unsafe { &mut *ds_ptr };
-    ffi::dyn_count_drops(ds.ring.pending as usize);
+    ffi::dyn_count_drops(ds.launch_mask.iter().filter(|&&mask| mask != 0).count());
     let mut i = 0usize;
     while i < DYN_BANKS {
         unsafe { forget_bank(ds, i) };

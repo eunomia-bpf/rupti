@@ -177,6 +177,7 @@ fn runtime_ptsz(id: u32) -> bool {
         || id == 247
         || id == 250
         || id == 270
+        || id == 312
         || id == 371
         || id == 431
         || id == 442
@@ -724,6 +725,7 @@ pub fn etbl_is_ptsz_api(domain: u32, id: u32) -> bool {
     } else {
         (id >= 418 && id <= 442)
             || id == 478
+            || id == 515
             || id == 588
             || id == 653
             || id == 777

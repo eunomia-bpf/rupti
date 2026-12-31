@@ -138,13 +138,19 @@ pub fn stream_id_route(
     if stream == 2 || (stream == 0 && thread_default != 0) {
         return (0, tid);
     }
-    if stream <= 1 || is_default {
-        return (0, if has_ctx { ctx_def } else { stream as u32 });
-    }
-    if stream_uid == 0 {
+    let id = if stream <= 1 || is_default {
+        if !has_ctx {
+            return (0, stream as u32);
+        }
+        ctx_def
+    } else {
+        stream_uid
+    };
+    // Registry exhaustion must never supply a successful flush wildcard.
+    if id == 0 {
         (12, 0)
     } else {
-        (0, stream_uid)
+        (0, id)
     }
 }
 

@@ -1358,6 +1358,12 @@ fn pr_c_verified_cupti_ops() {
         stream_id_route(false, false, 0, 0, false, true, 99, 0, 0),
         (0, 99)
     );
+    for (stream, alias) in [(0, false), (1, false), (0x1000, true)] {
+        assert_eq!(
+            stream_id_route(false, false, 0, stream, alias, true, 0, 0, 42),
+            (12, 0)
+        );
+    }
     assert_eq!(
         stream_id_route(false, false, 0, 0x1000, false, true, 99, 0, 0),
         (12, 0)

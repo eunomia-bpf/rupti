@@ -132,7 +132,7 @@ static int domain(U on, U h, U dom) {
 static int all(U on, U h) { assert(h == 11); memset(enabled,on,sizeof enabled); return 0; }
 static int timer(int dev, Q *out) {
     struct timespec ts;
-    assert(!dev); OK(clock_gettime(CLOCK_MONOTONIC_RAW, &ts));
+    assert(dev == 0 || dev == 1); OK(clock_gettime(CLOCK_MONOTONIC_RAW, &ts));
     *out = (Q)ts.tv_sec*1000000000+ts.tv_nsec; return 0;
 }
 static int idle(Handle *pb, Handle ctx) { return !pb || !ctx; }
@@ -644,6 +644,56 @@ static void query_scope(void) {
     query_id=frames=0;
 }
 
+static void registry_scope(Handle live) {
+    void (*frame)(U,U,U,const void *,int)=dlsym(driver,"mock_frame");
+    int (*bind)(Handle)=dlsym(driver,"cuCtxSetCurrent");
+    Handle ctx=(Handle)8, stream=STREAM;
+    OK(bind(live));
+    exact_setup();
+    OK(API(cuptiActivityEnable)(38));
+    query_id=125;
+    OK(API(cuptiActivityEnableDriverApi)(query_id,1));
+    OK(API(cuptiGetStreamId)(live,stream,&query_sid));
+    const U destroy[]={11,322};
+    for (U i=0;i<2;++i) {
+        U def, after, next, before=syncs;
+        frames=api_corr=sync_corr=0;
+        OK(API(cuptiGetStreamId)(ctx,NULL,&def));
+        frame(6,query_id,0,&stream,0);
+        frame(6,query_id,1,&stream,0);
+        frame(6,destroy[i],0,&ctx,0);
+        frame(6,destroy[i],1,&ctx,0);
+        OK(API(cuptiGetStreamId)(ctx,NULL,&next));
+        OK(API(cuptiGetStreamId)(live,stream,&after));
+        assert(def && next!=def && after==query_sid && !frames && syncs==before);
+        OK(API(cuptiActivityFlush)(live,after,0));
+        assert(frames==1 && syncs==before+1 && api_corr && api_corr==sync_corr);
+    }
+
+    // Fill a registry shard. The same key in the default-stream namespace
+    // hashes to that full shard, without relying on a particular hash function.
+    frames=api_corr=sync_corr=0;
+    U before=syncs, out=UINT32_MAX;
+    frame(6,query_id,0,&stream,0);
+    frame(6,query_id,1,&stream,0);
+    for (Q h=0x100000; ; ++h) {
+        assert(h<=0x110000);
+        U id;
+        int rc=API(cuptiGetStreamId)(live,(Handle)h,&id);
+        if (!rc) { assert(id); continue; }
+        assert(rc==12);
+        assert(API(cuptiGetStreamId)((Handle)h,NULL,&out)==12 && out==UINT32_MAX);
+        assert(API(cuptiGetStreamId)((Handle)h,(Handle)1,&out)==12 && out==UINT32_MAX);
+        break;
+    }
+    OK(API(cuptiActivityFlush)(live,out,0));
+    assert(!frames && syncs==before);
+    OK(API(cuptiActivityFlush)(live,query_sid,0));
+    assert(frames==1 && syncs==before+1 && api_corr && api_corr==sync_corr);
+    no_drops();
+    OK(API(cuptiFinalize)());
+}
+
 static void query_defaults(void) {
     void (*pending)(int)=dlsym(driver,"set_pending");
     void (*frame)(U,U,U,const void *,int)=dlsym(driver,"mock_frame");
@@ -1053,6 +1103,7 @@ int main(int argc,char **argv) {
     }
     exact_sync();
     thread_test();
+    if (private_mode) registry_scope(preexisting);
     printf("CUPTI %s parity passed\n",argv[4]);
 }
 #endif

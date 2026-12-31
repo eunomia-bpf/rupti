@@ -910,13 +910,7 @@ unsafe fn driver_metadata(id: u32, p: *const usize) {
         return;
     }
     match cupti_ops::driver_meta_action(id) {
-        1 => {
-            let ctx = unsafe { *p } as *mut c_void;
-            registries::forget_context(ctx);
-            if !ctx.is_null() {
-                registries::forget_id(((ctx as usize) | 1) as *mut c_void);
-            }
-        }
+        1 => registries::forget_context(unsafe { *p } as *mut c_void),
         2 => symbols::invalidate_symbols(unsafe { *p } as *mut c_void),
         3 => registries::forget_id(unsafe { *p } as *mut c_void),
         4 => {

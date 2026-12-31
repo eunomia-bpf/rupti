@@ -1588,7 +1588,7 @@ fn graph_launch_qmd(
     true
 }
 
-fn graph_begin_launch(ctx: *mut c_void, params: *const c_void, corr_id: u32, tid: u32) {
+fn graph_begin_launch(ctx: *mut c_void, params: *const c_void, corr_id: u32, tid: u32, cbid: u32) {
     let Some(tls) = tls_ptr() else { return };
     unsafe {
         (*tls).g_launch_slot = null_mut();
@@ -1601,8 +1601,8 @@ fn graph_begin_launch(ctx: *mut c_void, params: *const c_void, corr_id: u32, tid
     }
     let p = params.cast::<*mut c_void>();
     let exec = unsafe { *p };
-    let strm = unsafe { *p.add(1) };
-    if exec.is_null() {
+    let mut strm = null_mut();
+    if !api_stream(6, cbid, params, &mut strm) || exec.is_null() {
         return;
     }
     let mut info = EtblGraphLaunchInfo::zeroed();
@@ -1839,6 +1839,7 @@ fn driver_enter_hooks(cbid: u32, cb: &EtblApiCbData, tls: *mut EtblTls, mask: u6
             cb.function_params,
             unsafe { (*tls).corr_id },
             tid,
+            cbid,
         );
     } else if hw_stamp::etbl_is_graph_update(cbid) {
         update_begin(cbid, cb.function_params, tls);

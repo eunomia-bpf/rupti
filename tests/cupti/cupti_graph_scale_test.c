@@ -149,7 +149,16 @@ int cuMemFree_v2(Q ptr) {
     free((void *)ptr);
     return 0;
 }
+static U refused, refuse;
+U refuse_copies(U on) {
+    refuse = on;
+    return refused;
+}
 int cuMemcpyDtoH_v2(void *dst, Q src, size_t n) {
+    if (refuse) {
+        ++refused;
+        return 1;
+    }
     memcpy(dst, (void *)src, n);
     return 0;
 }
@@ -202,9 +211,11 @@ void check_released(void) {
 void fire(U, U, const void *);
 void capture(Q, Q);
 void publish(U);
+U refuse_copies(U);
 void check_released(void);
 U pinned_rows(void);
 static U records, changed, dynamic, expected_n;
+static U launch_id, api_records, expected_stream, seen[512];
 static void request(uint8_t **p, size_t *size, size_t *limit) {
     *size = 2 << 20;
     *p = malloc(*size);
@@ -229,6 +240,11 @@ static U gid(Q h) {
 static void complete(Handle ctx, U st, uint8_t *buf, size_t cap, size_t used) {
     assert(!ctx && !st && used <= cap);
     for (void *p = NULL; !cuptiActivityGetNextRecord(buf, used, &p);) {
+        if (launch_id && word(p, 0) != 10) {
+            assert(word(p, 0) == (launch_id >= 514 ? 4 : 5) && word(p, 4) == launch_id);
+            ++api_records;
+            continue;
+        }
         if (expected_n == MEMORY) {
             U kind = word(p, 0);
             U i = records % MEMORY;
@@ -250,7 +266,7 @@ static void complete(Handle ctx, U st, uint8_t *buf, size_t cap, size_t used) {
         U i = expected_n ? records % expected_n : 0;
         assert(word(p, 0) == 10 && word(p, 16) && word(p, 24));
         if (!expected_n) {
-            assert(!id && graph == gid(EXEC));
+            assert(!id && graph == gid(EXEC) && word(p, 48) == expected_stream);
             ++records;
             continue;
         }
@@ -258,10 +274,15 @@ static void complete(Handle ctx, U st, uint8_t *buf, size_t cap, size_t used) {
             assert(id == LEAF && graph == gid(CHILD) && word(p, 48) == sid(27));
         } else {
             assert(graph == gid(expected_n) && id >= NODE(0) && id < NODE(expected_n));
-            if (!i)
-                assert(id == NODE(0));
-            if (i == expected_n - 1)
-                assert(id == NODE(i));
+            if (expected_stream) {
+                assert(word(p, 48) == expected_stream && id < NODE(512));
+                assert(!seen[id - NODE(0)]++);
+            } else {
+                if (!i)
+                    assert(id == NODE(0));
+                if (i == expected_n - 1)
+                    assert(id == NODE(i));
+            }
             assert(word(p, 48) == sid(21 + (id & 1)));
         }
         const char *name;
@@ -277,7 +298,7 @@ static void complete(Handle ctx, U st, uint8_t *buf, size_t cap, size_t used) {
 static void api(U id, U exit, const void *args, int rc) {
     Q data[15] = {
         [0] = sizeof data, [5] = (Q)&rc, [7] = (Q)args, [8] = 8, [10] = id | ((Q)exit << 32)};
-    fire(6, id, data);
+    fire(id == 311 || id == 312 ? 7 : 6, id, data);
 }
 static void call(U id, const void *p) {
     api(id, 0, p, 0);
@@ -307,6 +328,79 @@ static void qmd(U ver, U updated) {
         assert(d[4] & 0x800);
     else
         assert(d[ver == 5 ? 9 : 10] & 0x10000);
+}
+static void whole_scope(void) {
+    Handle ctx = (Handle)8;
+    U def;
+    assert(!cuptiGetStreamId(ctx, NULL, &def) && def && def != sid(9));
+    const U ids[] = {514, 515, 311, 312};
+    for (U i = 0; i < 4; ++i) {
+        launch_id = ids[i];
+        if (i < 2)
+            assert(!cuptiActivityEnableDriverApi(launch_id, 1));
+        else
+            assert(!cuptiActivityEnableRuntimeApi(launch_id, 1));
+        for (U j = 0; j <= (i & 1); ++j) {
+            Q args[] = {EXEC, j ? 0 : 9};
+            expected_stream = sid(j ? 2 : 9);
+            api_records = records = 0;
+            call(launch_id, args);
+            assert(!cuptiActivityFlush(ctx, def, 0) && !api_records && !records);
+            assert(!cuptiActivityFlush(ctx, expected_stream, 0));
+            assert(api_records == 1 && records == (i < 2));
+            assert(!cuptiActivityFlushAll(1) && api_records == 1 && records == (i < 2));
+        }
+    }
+}
+static void launch_dynamic(U n) {
+    Q args[] = {EXEC, 9};
+    api(514, 0, args, 0);
+    publish(n);
+    api(514, 1, args, 0);
+}
+static void wrap_scope(void) {
+    Handle ctx = (Handle)8;
+    launch_dynamic(1);
+    assert(!cuptiActivityFlush(ctx, sid(27), 0) && records == 1);
+    for (U i = 1; i < 63; ++i)
+        launch_dynamic(1);
+    assert(!cuptiActivityFlushAll(0) && records == 63);
+    launch_dynamic(1);
+    launch_dynamic(1);
+    assert(!cuptiActivityFlush(ctx, sid(27), 0) && records == 65);
+    assert(!refuse_copies(1));
+    assert(!cuptiActivityFlushAll(1) && records == 65);
+    size_t drops;
+    assert(!cuptiActivityGetNumDroppedRecords(NULL, 0, &drops) && !drops);
+    // All 64 banks must be reusable without an early drain on launch 64.
+    for (U i = 0; i < 64; ++i)
+        launch_dynamic(1);
+    assert(!refuse_copies(0));
+    assert(!cuptiActivityFlushAll(0) && records == 129);
+    records = 0;
+}
+static void mixed_scope(void) {
+    Handle ctx = (Handle)8;
+    launch_dynamic(512);
+    expected_stream = sid(22);
+    assert(!refuse_copies(1));
+    assert(!cuptiActivityFlush((Handle)16, expected_stream, 0) && !records);
+    assert(!cuptiActivityFlush(ctx, sid(9), 0) && !records);
+    assert(!refuse_copies(0));
+    assert(!cuptiActivityFlush(ctx, expected_stream, 0) && records == 256);
+    assert(!refuse_copies(1));
+    assert(!cuptiActivityFlush(ctx, expected_stream, 0) && records == 256);
+    // The retained even nodes must still use the launch-time parameters.
+    Params kp = {(Handle)44, {13, 2, 3}, {32, 4, 2}, 17, NULL, NULL};
+    Q update[] = {EXEC, NODE(0), (Q)&kp, 0};
+    call(538, update);
+    expected_stream = sid(21);
+    assert(!cuptiActivityFlush(ctx, expected_stream, 0) && records == 512);
+    assert(!cuptiActivityFlushAll(1) && records == 512);
+    assert(!refuse_copies(0));
+    kp = (Params){FUNC, {7, 2, 3}, {32, 4, 2}, 11, NULL, NULL};
+    call(538, update);
+    expected_stream = records = 0;
 }
 static void replay(U n, U ver) {
     Q args[] = {EXEC, 9};
@@ -341,6 +435,10 @@ static void exercise(U n, U ver) {
     call(497, end);
     Q exec = EXEC, inst[] = {(Q)&exec, graph};
     call(513, inst);
+    if (dynamic && n == 1)
+        wrap_scope();
+    if (dynamic && n == 512)
+        mixed_scope();
     replay(n, ver);
     Params kp = {(Handle)44, {13, 2, 3}, {32, 4, 2}, 17, NULL, NULL};
     Q update[] = {exec, n == 1 ? LEAF : NODE(0), (Q)&kp, 0};
@@ -444,9 +542,7 @@ int main(int argc, char **argv) {
     assert(!cuptiActivityRegisterCallbacks(request, complete));
     assert(!cuptiActivityEnable(10));
     if (getenv("RUPTI_GRAPH_TIMING") && !strcmp(getenv("RUPTI_GRAPH_TIMING"), "whole")) {
-        Q args[] = {EXEC, 9};
-        call(514, args);
-        assert(!cuptiActivityFlushAll(1) && records == 1);
+        whole_scope();
         assert(!cuptiFinalize());
         return 0;
     }
