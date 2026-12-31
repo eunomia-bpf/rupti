@@ -51,6 +51,8 @@ int cuEventElapsedTime(float *ms, Handle start, Handle end) {
 }
 static Q captured, capture_graph;
 static Q *gpu, *done;
+static Q *gpu_ring[1024], *done_ring[1024];
+static U slots_ring[1024], ring_count;
 static U slots, added, wide, allocations;
 void capture(Q graph, Q node) {
     capture_graph = graph;
@@ -176,8 +178,15 @@ int cuGraphAddKernelNode(Handle *out, Handle graph, Handle *deps, size_t n, cons
     gpu = *(Q **)kp->args[0];
     slots = *(U *)kp->args[1];
     assert(*(U *)kp->args[2] <= slots);
-    if ((Q)kp->fn == 3)
+    if ((Q)kp->fn == 3) {
         done = *(Q **)kp->args[3];
+        if (ring_count < 1024) {
+            gpu_ring[ring_count] = gpu;
+            done_ring[ring_count] = done;
+            slots_ring[ring_count] = slots;
+            ++ring_count;
+        }
+    }
     return 0;
 }
 int cuGraphAddDependencies(Handle graph, const Handle *a, const Handle *b, size_t n) {
@@ -189,30 +198,41 @@ int cuGraphDestroyNode(Handle n) {
     --added;
     return 0;
 }
-void publish(U n) {
-    assert(!added && slots == n + (n == 1 ? 1 : 2) && done && gpu);
-    if (n > 1)
-        assert(wide == n - 2);
+static void publish_buf(Q *g, Q *d, U s, U n) {
+    assert(!added && s == n + (n == 1 ? 1 : 2) && d && g);
     struct timespec t;
     assert(!clock_gettime(CLOCK_MONOTONIC, &t));
-    Q q = (*gpu)++, bank = q % 64;
-    Q *row = gpu + 1 + slots * bank;
+    Q q = (*g)++, bank = q % 256;
+    Q *row = g + 1 + s * bank;
     Q base = (Q)t.tv_sec * 1000000000 + t.tv_nsec;
     row[0] = base;
     for (U i = 0; i < n; ++i)
         row[n - i] = base + 100 * (i + 1);
     if (n > 1)
         row[n + 1] = base + 100 * n - 10;
-    done[bank] = q + 1;
+    d[bank] = q + 1;
 }
+void publish(U n) {
+    if (n > 1)
+        assert(wide == n - 2);
+    publish_buf(gpu, done, slots, n);
+}
+void publish_at(U idx, U n) {
+    assert(idx < ring_count);
+    publish_buf(gpu_ring[idx], done_ring[idx], slots_ring[idx], n);
+}
+void reset_ring(void) { ring_count = 0; }
 void check_released(void) {
     assert(!added && !allocations);
     wide = 0;
+    ring_count = 0;
 }
 #else
 void fire(U, U, const void *);
 void capture(Q, Q);
 void publish(U);
+void publish_at(U, U);
+void reset_ring(void);
 U refuse_copies(U);
 void check_released(void);
 U pinned_rows(void);
@@ -300,7 +320,7 @@ static void complete(Handle ctx, U st, uint8_t *buf, size_t cap, size_t used) {
 static void api(U id, U exit, const void *args, int rc) {
     Q data[15] = {
         [0] = sizeof data, [5] = (Q)&rc, [7] = (Q)args, [8] = 8, [10] = id | ((Q)exit << 32)};
-    fire(id == 311 || id == 312 ? 7 : 6, id, data);
+    fire(id == 311 || id == 312 || id == 326 ? 7 : 6, id, data);
 }
 static void call(U id, const void *p) {
     api(id, 0, p, 0);
@@ -388,11 +408,18 @@ static void wrap_scope(void) {
     assert(!cuptiActivityFlushAll(1) && records == 65);
     size_t drops;
     assert(!cuptiActivityGetNumDroppedRecords(NULL, 0, &drops) && !drops);
-    // All 64 banks must be reusable without an early drain on launch 64.
-    for (U i = 0; i < 64; ++i)
+    // >128 back-to-back replays (160) without flushing or drops.
+    assert(!refuse_copies(0));
+    for (U i = 0; i < 160; ++i)
+        launch_dynamic(1);
+    assert(!cuptiActivityFlushAll(0) && records == 225);
+    // All 256 banks must be reusable without an early drain on launch 256.
+    assert(!refuse_copies(1));
+    for (U i = 0; i < 256; ++i)
         launch_dynamic(1);
     assert(!refuse_copies(0));
-    assert(!cuptiActivityFlushAll(0) && records == 129);
+    assert(!cuptiActivityFlushAll(0) && records == 481);
+    assert(!cuptiActivityGetNumDroppedRecords(NULL, 0, &drops) && !drops);
     records = 0;
 }
 static void retry_scope(void) {
@@ -486,6 +513,13 @@ static void exercise(U n, U ver) {
     changed = 1;
     replay(n, ver);
     if (n == 1) {
+        // Standalone runtime graph kernel update (domain 7, cbid 326 -> 538)
+        Params rkp = {FUNC, {7, 2, 3}, {32, 4, 2}, 11, NULL, NULL};
+        Q rt_upd[] = {exec, LEAF, (Q)&rkp};
+        api(326, 0, rt_upd, 0);
+        api(326, 1, rt_upd, 0);
+        changed = 0;
+        replay(n, ver);
         Q child[] = {exec, CHILD, CHILD};
         call(586, child);
         changed = 0;
@@ -569,6 +603,61 @@ static void parallel_replay(void) {
     call(516, &a);
     call(516, &b);
 }
+static void live_exec_scale(U ver) {
+    // Issue #85: >512 simultaneous live CUgraphExec handles (600 across 10 chunks) with 0 drops.
+    const U LIVE = 600;
+    expected_n = 1;
+    changed = records = 0;
+    reset_ring();
+    for (U i = 0; i < LIVE; ++i) {
+        Q exec = EXEC + 1000 + i;
+        Q inst[] = {(Q)&exec, ROOT};
+        call(513, inst);
+    }
+    for (U i = 0; i < LIVE; ++i) {
+        Q exec = EXEC + 1000 + i;
+        Q args[] = {exec, 9};
+        api(514, 0, args, 0);
+        if (dynamic)
+            publish_at(i, 1);
+        else
+            qmd(ver, 0);
+        api(514, 1, args, 0);
+    }
+    assert(!cuptiActivityFlushAll(1) && records == LIVE);
+    size_t drops = 1;
+    assert(!cuptiActivityGetNumDroppedRecords(NULL, 0, &drops) && !drops);
+    for (U i = 0; i < LIVE; ++i) {
+        Q exec = EXEC + 1000 + i;
+        call(516, &exec);
+    }
+    check_released();
+    assert(!pinned_rows());
+}
+static void concurrent_capture_cached(void) {
+    // Issue #85: with the PTX module already cached, instantiating a graph while another
+    // stream is capturing must preserve per-node PTX attribution (no whole-graph fallback).
+    expected_n = 1;
+    changed = records = 0;
+    reset_ring();
+    Q warm = EXEC + 2000, inst_w[] = {(Q)&warm, ROOT};
+    call(513, inst_w);
+    // Begin capture on stream 19 (unrelated stream) before instantiating a second graph.
+    Q cap_begin[] = {19, 0}, cap_graph = 77777, cap_end[] = {19, (Q)&cap_graph};
+    call(539, cap_begin);
+    Q live = EXEC + 2001, inst_l[] = {(Q)&live, ROOT};
+    call(513, inst_l);
+    call(497, cap_end);
+    Q args[] = {live, 9};
+    api(514, 0, args, 0);
+    publish_at(1, 1);
+    api(514, 1, args, 0);
+    assert(!cuptiActivityFlushAll(1) && records == 1);
+    call(516, &live);
+    call(516, &warm);
+    check_released();
+    assert(!pinned_rows());
+}
 int main(int argc, char **argv) {
     assert(argc == 2 || (argc == 3 && !strcmp(argv[2], "high")));
     if (argc == 3)
@@ -594,9 +683,13 @@ int main(int argc, char **argv) {
         exercise(512, ver);
         exercise(1024, ver);
     }
-    if (sm == 61 || sm == 120)
+    if (sm == 61 || sm == 120) {
         exercise(4096, ver);
+        exercise(5000, ver);
+        live_exec_scale(ver);
+    }
     if (sm == 61) {
+        concurrent_capture_cached();
         memory_updates();
         Q exec = EXEC, inst[] = {(Q)&exec, 513};
         call(513, inst);

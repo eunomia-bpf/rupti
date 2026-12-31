@@ -545,6 +545,50 @@ pub(crate) unsafe extern "C" fn destroy_exec(
     unsafe { graphs::graph_destroy_exec(real, exec) }
 }
 
+#[no_mangle]
+pub(crate) unsafe extern "C" fn update_exec(
+    real: graphs::UpdateExecFn,
+    exec: *mut c_void,
+    graph_h: *mut c_void,
+    err_node: *mut *mut c_void,
+    result_out: *mut c_int,
+) -> c_int {
+    unsafe { graphs::graph_exec_update(real, exec, graph_h, err_node, result_out) }
+}
+
+#[no_mangle]
+pub(crate) unsafe extern "C" fn update_exec_v2(
+    real: graphs::UpdateExecV2Fn,
+    exec: *mut c_void,
+    graph_h: *mut c_void,
+    info: *mut c_void,
+) -> c_int {
+    unsafe { graphs::graph_exec_update_v2(real, exec, graph_h, info) }
+}
+
+#[no_mangle]
+pub(crate) unsafe extern "C" fn update_node(
+    id: u32,
+    real: graphs::UpdateNodeFn,
+    exec: *mut c_void,
+    node: *mut c_void,
+    params: *const c_void,
+) -> c_int {
+    unsafe { graphs::graph_exec_update_node(id, real, exec, node, params) }
+}
+
+#[no_mangle]
+pub(crate) unsafe extern "C" fn update_node4(
+    id: u32,
+    real: graphs::UpdateNode4Fn,
+    exec: *mut c_void,
+    node: *mut c_void,
+    params: *const c_void,
+    ctx: *mut c_void,
+) -> c_int {
+    unsafe { graphs::graph_exec_update_node4(id, real, exec, node, params, ctx) }
+}
+
 fn load_subscriber_cb() -> Option<ApiCallback> {
     unsafe { crate::fn_from_ptr::<ApiCallback>(SUBSCRIBER.load(Ordering::Acquire)) }
 }

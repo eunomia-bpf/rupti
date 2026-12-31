@@ -94,9 +94,9 @@ can vary with the linker, sysroot and build directory.
 
 | Check | Result on x86-64 Linux |
 | --- | --- |
-| Byte-identical extraction and proof audit | 3,072 theorems across 30,140 audited declarations |
-| Executable value semantics | 639/639 functions and 254/254 loop definitions and bodies (893/893 total) |
-| Control flow | 2,773 distinct MIR bodies and 36,516 blocks from 45/45 Rust files, 1,273 `Requires` claims in 1,271 theorems |
+| Byte-identical extraction and proof audit | 3,075 theorems across 30,265 audited declarations |
+| Executable value semantics | 642/642 functions and 254/254 loop definitions and bodies (896/896 total) |
+| Control flow | 2,808 distinct MIR bodies and 37,119 blocks from 45/45 Rust files, 1,273 `Requires` claims in 1,271 theorems |
 | Production code | 35,410 SLOC, including 10,906 verified core (30.80%) and 24,504 native TCB (69.20%) |
 | Native code | 24,391 FFI/C SLOC (2,457 FFI, 21,723 CUPTI, 211 headers) and 113 atomic adapter SLOC |
 | Rust FFI and CUPTI | 1,927 `unsafe` blocks, zero `transmute` uses, maximum cyclomatic complexity 20 |
@@ -106,7 +106,7 @@ can vary with the linker, sysroot and build directory.
 | Negative tests | 795/795 total, including 371/371 C ABI and DMA cases and 212/212 per CUPTI profile (12 and 13) |
 | Pinned exports | 57 collector functions including all 48 baseline names, 75 versioned CUPTI functions per profile |
 | CUPTI discovery | 38 bases, 58 spellings and 41 formulas. The longest name uses 63 bytes before the NUL. |
-| ELF checks | Only `libc.so.6` needed, maximum `GLIBC_2.34`, zero forbidden imports. Both CUPTI profiles use 66 bytes of TLS. Each has 23,104 bytes of `.data` on x86-64 and 23,080 on AArch64. |
+| ELF checks | Only `libc.so.6` needed, maximum `GLIBC_2.34`, zero forbidden imports. Both CUPTI profiles use 66 bytes of TLS. Each has 23,808 bytes of `.data` on x86-64 and 23,784 on AArch64. |
 
 The 52 collector tests also passed under Miri with eight integer-to-pointer
 cast warnings in the profiler tests.

@@ -208,30 +208,34 @@ need their own calling convention and argument forwarding.
   pool events and discards unfinished samples. Buffer callbacks run on the
   producing or flushing thread, including the periodic worker when enabled.
 * Per-node QMD hardware timestamping is the default for CUDA Graphs on
-  Volta through Blackwell (`sm_70`–`sm_121`, up to 4,096 nodes, including
-  pre-captured and multi-stream graphs). On `sm_61` and future architectures
-  (or when `RUPTI_FORCE_PTX_GRAPH=1` is set with `RUPTI_GRAPH_NODE_BUDGET=N`,
-  clamped to `0..=2048`), the shim falls back to device-memory PTX
-  `%globaltimer` shadow stamps. Set `RUPTI_GRAPH_TIMING=whole` to emit a
-  single correlated interval per graph replay. The registry tracks up to
-  256 graph executables by default (`RUPTI_GRAPH_CAPACITY`). The C API
-  retains its explicit node budget. For the PTX shadow-stamp backend, the
-  shim instruments a private
+  Volta through Blackwell (`sm_70`–`sm_121`, up to 16,384 nodes, including
+  pre-captured, multi-stream, and in-place-updated graphs). On `sm_61` and
+  future architectures (or when `RUPTI_FORCE_PTX_GRAPH=1` is set with
+  `RUPTI_GRAPH_NODE_BUDGET=N`, clamped to `0..=16384`), the shim falls back
+  to device-memory PTX `%globaltimer` shadow stamps. Set
+  `RUPTI_GRAPH_TIMING=whole` to emit a single correlated interval per graph
+  replay. The registry tracks up to 4,096 live graph executables by default
+  (`RUPTI_GRAPH_CAPACITY`), allocated lazily in 64-entry chunks. In-place
+  updates (`cuGraphExecUpdate`, `cuGraphExecUpdate_v2`,
+  `cuGraphExec*NodeSetParams`, and their CUDA Runtime equivalents) update
+  tracked metadata and parameters across export-table and `LD_PRELOAD`
+  dispatch; cached PTX modules preserve per-node timing even when another
+  stream is concurrently capturing. The C API retains its explicit node
+  budget. For the PTX shadow-stamp backend, the shim instruments a private
   clone with single-thread PTX `%globaltimer` kernels. Eight kernels in a
   chain use nine stamps. Original edges remain intact. Only roots and
   fresh starts at branches gate kernels. A shadow boundary can run after
   the next kernel starts, so durations estimate intervals between ordered
   observations. A final system fence publishes the replay sequence.
-  Each executable buffers 64 replays. The dynamic PTX backend reserves
-  host space for 64 timestamp rows and their delivery bitmaps, up to
-  4,227,584 bytes per executable at 8,193 timestamps and 4,096 nodes.
+  Each executable buffers 256 replays. The dynamic PTX backend reserves
+  host space for 256 timestamp rows and their delivery bitmaps, up to
+  67,635,200 bytes per executable at 32,769 timestamps and 16,384 nodes.
   A scoped flush can retire a later row before an earlier one. The ring
-  head advances past consecutive retired rows modulo 64. An unfinished
+  head advances past consecutive retired rows modulo 256. An unfinished
   row overwritten on wrap counts as a drop. Stream and context synchronization leave the rows buffered.
-  Calibration uses one probe per context. Destroy live executables through
-  the intercepted API even after finalization, since they still reference
-  their mapped memory. Use whole-replay timing for graphs updated via
-  original node handles or launched inside another stream capture.
+  Calibration uses one probe per context (up to 128 active contexts). Destroy
+  live executables through the intercepted API even after finalization, since
+  they still reference their mapped memory.
 * `RUPTI_GRAPH_TIMING=events` selects the shared-event backend. This also
   handles unavailable PTX or mapped memory, mixed graphs and partial budgets.
   Register custom clocks before instantiation. The eight-kernel
@@ -258,7 +262,7 @@ need their own calling convention and argument forwarding.
   previous allocation before a new thread can write. Ordered markers
   serialize on slot zero. The drop count is process-wide and clears on read.
   It reports `SIZE_MAX` on overflow or after 256 conflicting updates.
-* Context overrides use a fixed table of 64 entries. The device query
+* Context overrides use a 256-entry table whose slots are reclaimed on context destruction. The device query
   resolves the current context. `cuptiDeviceGetChipName` returns official
   chip names via OpenRM lookup (e.g. `GB202`), falling back to compute
   capability (`sm_XY`) when unavailable. Resource and NVTX notifications require intercepted calls.
@@ -849,10 +853,10 @@ percentages and DRAM byte versus sector scaling. The inherited snapshot
 worker uses `pthread_join` without a timeout. Bounding that shutdown wait
 is a separate follow-up.
 
-The [verification results](../docs/verification.md) cover 639/639 core
-functions (893/893 including 254 loop definitions and bodies), with
-3,072 theorems across 30,140 audited declarations.
-Control-flow checks span 2,773 MIR bodies and 36,516 blocks in 45/45
+The [verification results](../docs/verification.md) cover 642/642 core
+functions (896/896 including 254 loop definitions and bodies), with
+3,075 theorems across 30,265 audited declarations.
+Control-flow checks span 2,808 MIR bodies and 37,119 blocks in 45/45
 Rust files, with 1,273 `Requires` claims in 1,271 theorems.
 The [source budget](../tests/budget.sh) counts 35,410 production
 SLOC. The verified core accounts for 10,906 (30.80%) and the native
@@ -860,7 +864,7 @@ TCB for 24,504 (69.20%). The latter includes 113 atomic adapter SLOC
 and 24,391 FFI/C SLOC (2,457 FFI, 21,723 CUPTI and 211 headers).
 The C ABI exports 57 functions, including all 48 baseline symbols.
 Each CUPTI profile exports 75. Both x86-64 profiles use 66 bytes of
-`PT_TLS` and 23,104 bytes of `.data`.
+`PT_TLS` and 23,808 bytes of `.data`.
 Rust FFI and CUPTI contain 1,927 `unsafe` blocks and zero `transmute` uses.
 Maximum cyclomatic complexity across production Rust is 20. In the core, `stream_start_slot_ops`
 scores 14, `start_attempt_ops` scores 18 and `discard_stream_backlog_ops` scores 12.

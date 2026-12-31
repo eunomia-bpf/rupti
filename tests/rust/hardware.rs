@@ -164,14 +164,14 @@ fn shadow_boundaries_and_overwrite() {
     assert_eq!(graph::shadow(1, 1, 7, 8), Some((7, 8, 9, false)));
     assert_eq!(graph::shadow(2, 1, 62, 63), None);
     let mut ring = graph::StampRing::default();
-    for _ in 0..65 {
+    for _ in 0..257 {
         ring = graph::transition(ring, true);
     }
-    assert_eq!((ring.head, ring.pending, ring.lost), (1, 64, 1));
-    for _ in 0..64 {
+    assert_eq!((ring.head, ring.pending, ring.lost), (1, 256, 1));
+    for _ in 0..256 {
         ring = graph::transition(ring, false);
     }
-    assert_eq!((ring.head, ring.pending, ring.drained), (1, 0, 64));
+    assert_eq!((ring.head, ring.pending, ring.drained), (1, 0, 256));
     let mut stamps = [0; 64];
     stamps[0] = u64::MAX;
     assert_eq!(

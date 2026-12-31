@@ -51,6 +51,14 @@
 656:657 cuGraphInstantiateWithParams | void **out, void *graph_handle, void *params || with_params(&call, real, out, graph_handle, params)
 514:515 cuGraphLaunch | void *exec, void *stream | graph_op(exec, stream) | replay(&call, real, exec, stream)
 516 cuGraphExecDestroy | void *exec || destroy_exec(real, exec) | !if (!rc) forget_id(exec);
+561 cuGraphExecUpdate | void *exec, void *graph_handle, void **err, int *res || update_exec(real, exec, graph_handle, err, res) | !
+696 cuGraphExecUpdate_v2 | void *exec, void *graph_handle, void *info || update_exec_v2(real, exec, graph_handle, info) | !
+538 cuGraphExecKernelNodeSetParams | void *exec, void *node, const void *params || update_node(538, real, exec, node, params) | !
+692 cuGraphExecKernelNodeSetParams_v2 | void *exec, void *node, const void *params || update_node(692, real, exec, node, params) | !
+562 cuGraphExecMemcpyNodeSetParams | void *exec, void *node, const void *params, void *ctx || update_node4(562, real, exec, node, params, ctx) | !
+563 cuGraphExecMemsetNodeSetParams | void *exec, void *node, const void *params, void *ctx || update_node4(563, real, exec, node, params, ctx) | !
+586 cuGraphExecChildGraphNodeSetParams | void *exec, void *node, const void *child || update_node(586, real, exec, node, child) | !
+714 cuGraphExecNodeSetParams | void *exec, void *node, const void *params || update_node(714, real, exec, node, params) | !
 66 cuMemcpyHtoAAsync | void *dst, uint32_t offset, const void *src, uint32_t bytes, void *stream | copy_op(3, bytes, stream)
 67 cuMemcpyAtoHAsync | void *dst, void *src, uint32_t offset, uint32_t bytes, void *stream | copy_op(4, bytes, stream)
 68 cuMemcpy2DAsync | const void *desc, void *stream | copy_op(0, 0, stream)

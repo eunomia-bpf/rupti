@@ -693,9 +693,9 @@ static void suite(void) {
          !WEXITSTATUS(status));
   assert(!cuptiActivityFlushAll(1) && returns == 4 && storage[0] == 5);
   assert(!cuptiUnsubscribe(sub) && !cuptiFinalize());
-  for (uintptr_t i = 1; i <= 64; ++i)
+  for (uintptr_t i = 1; i <= 256; ++i)
     assert(!cuptiActivityEnableContext((Handle)i, 49));
-  REJECT(cuptiActivityEnableContext((Handle)65, 49) == 12);
+  REJECT(cuptiActivityEnableContext((Handle)257, 49) == 12);
   REJECT(cuptiActivityEnableContext(NULL, 49) == 1);
   assert(!cuptiFinalize());
   stress();

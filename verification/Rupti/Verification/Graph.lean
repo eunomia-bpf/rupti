@@ -24,10 +24,31 @@ theorem completion (sinks : Usize) (e : U64) :
   step*
 
 theorem graphs (n : Usize) :
-    graph.capacity n ⦃ r => 0 < r.val ∧ r.val ≤ 256 ∧
-      (0 < n.val → n.val ≤ 256 → r = n) ⦄ := by
-  unfold graph.capacity
+    graph.capacity n ⦃ r => 0 < r.val ∧ r.val ≤ 4096 ∧
+      (0 < n.val → n.val ≤ 4096 → r = n) ⦄ := by
+  unfold graph.capacity graph.GRAPH_CAP
   step*
+
+theorem graph_chunk_coords_spec (idx : Usize) :
+    graph.graph_chunk_coords idx ⦃ r =>
+      (r ≠ .None ↔ idx.val < 4096) ∧
+      ∀ c o, r = .Some (c, o) →
+        c.val < 64 ∧ o.val < 64 ∧ c.val * 64 + o.val = idx.val ⦄ := by
+  unfold graph.graph_chunk_coords graph.GRAPH_CAP graph.GRAPH_CHUNK
+  by_cases hge : idx >= 4096#usize
+  · simp only [hge, ↓reduceIte, spec_ok]
+    refine ⟨⟨fun h => absurd rfl h, fun h => by scalar_tac⟩, fun _ _ h => (nomatch h)⟩
+  · simp only [hge, ↓reduceIte]
+    have hlt : idx.val < 4096 := by scalar_tac
+    step as ⟨c, hc⟩
+    step as ⟨o, ho⟩
+    refine ⟨⟨fun _ => hlt, fun _ h => (nomatch h)⟩, ?_⟩
+    intro c' o' hco
+    injection hco with hco
+    cases hco
+    have hdiv : c.val = idx.val / 64 := by scalar_tac
+    have hmod : o.val = idx.val % 64 := by scalar_tac
+    refine ⟨by omega, by omega, by omega⟩
 
 theorem lanes (n : Usize) :
     timeline.lane_limit n ⦃ r => 0 < r.val ∧ r.val ≤ 64 ∧
@@ -94,7 +115,7 @@ theorem eight : chain 8 0#u64 1#u64 0 ⦃ r => r.1.val = 9 ∧ r.2 = 0 ⦄ := by
   exact countChain 8 0#u64 1#u64 (by decide) (by decide)
 
 def valid (q : graph.StampRing) : Prop :=
-  q.head.val < 64 ∧ q.pending.val ≤ 64 ∧
+  q.head.val < 256 ∧ q.pending.val ≤ 256 ∧
     q.drained.val + q.pending.val + q.lost.val = q.submitted.val
 
 theorem empty : valid ⟨0#u64,0#u64,0#u64,0#u64,0#u64⟩ := by unfold valid; decide
@@ -107,18 +128,17 @@ theorem conservation (q : graph.StampRing) (submit : Bool) (h : valid q) :
     rw [BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by omega)]
     rfl
   unfold valid at *
-  unfold graph.transition CoreModels.core.num.U64.saturating_add
+  unfold graph.transition graph.STAMP_REPLAY_CAP CoreModels.core.num.U64.saturating_add
     CoreModels.rust_primitives.arithmetic.saturating_add_u64
   step*
-  simp_all [global_simps,U64.rMax]
-  scalar_tac
+  all_goals (simp_all [global_simps,U64.rMax]; scalar_tac)
 
 theorem retireHead (q : graph.StampRing) (h : valid q) (hp : 0 < q.pending.val) :
     graph.transition q false ⦃ r =>
-      r.head.val = (q.head.val + 1) % 64 ∧ r.pending.val + 1 = q.pending.val ∧
+      r.head.val = (q.head.val + 1) % 256 ∧ r.pending.val + 1 = q.pending.val ∧
       r.lost = q.lost ⦄ := by
   unfold valid at h
-  unfold graph.transition CoreModels.core.num.U64.saturating_add
+  unfold graph.transition graph.STAMP_REPLAY_CAP CoreModels.core.num.U64.saturating_add
     CoreModels.rust_primitives.arithmetic.saturating_add_u64
   step*
 
@@ -142,15 +162,15 @@ set_option maxHeartbeats 3000000
 
 theorem eligible (n budget : Usize) :
     graph.scale.per_node n budget ⦃ b => b = true ↔
-      0 < n.val ∧ n.val ≤ budget.val ∧ n.val ≤ 4096 ⦄ := by
+      0 < n.val ∧ n.val ≤ budget.val ∧ n.val ≤ 16384 ⦄ := by
   unfold graph.scale.per_node graph.MAX_GRAPH_NODES
   step*
 
 theorem bracket (i n u b : Usize) :
     graph.scale.bracket i n u b ⦃ r =>
-      (r ≠ .None ↔ i.val < n.val ∧ n.val ≤ 4096 ∧ u.val < b.val ∧ u.val < n.val) ∧
+      (r ≠ .None ↔ i.val < n.val ∧ n.val ≤ 16384 ∧ u.val < b.val ∧ u.val < n.val) ∧
       ∀ x y z, r = .Some (x,y,z) → x.val = 3*i.val ∧ y.val = x.val+1 ∧
-        z.val = x.val+2 ∧ z.val < 3*n.val ∧ z.val < 12288 ⦄ := by
+        z.val = x.val+2 ∧ z.val < 3*n.val ∧ z.val < 49152 ⦄ := by
   unfold graph.scale.bracket graph.MAX_GRAPH_NODES
   step*; simp_all [global_simps]; scalar_tac
 
@@ -173,13 +193,13 @@ theorem disjoint (i j n u v b : Usize) (lt : i < j) :
 theorem forward (i j n : Usize) (l r : Bool) :
     graph.bridge i j n l r ⦃ v => ∀ a b, v = .Some (a,b) →
       i.val < j.val ∧ j.val < n.val ∧ 3*i.val+1 ≤ a.val ∧ a.val < b.val ∧
-      b.val ≤ 3*j.val+1 ∧ 3*j.val+1 < 3*n.val ∧ n.val ≤ 4096 ⦄ := by
-  unfold graph.bridge
+      b.val ≤ 3*j.val+1 ∧ 3*j.val+1 < 3*n.val ∧ n.val ≤ 16384 ⦄ := by
+  unfold graph.bridge graph.MAX_GRAPH_NODES
   cases l <;> cases r <;> step* <;> simp_all [global_simps] <;> scalar_tac
 
 theorem ready (s : Slice U32) :
     graph.ready_words s ⦃ r => ∀ i, r = .Some i →
-      ∃ h : i.val < s.val.length, s.val.length ≤ 4096 ∧ s.val[i.val]'h = 0#u32 ⦄ := by
+      ∃ h : i.val < s.val.length, s.val.length ≤ 16384 ∧ s.val[i.val]'h = 0#u32 ⦄ := by
   have scan : graph.ready_words_loop s 0#usize ⦃ i =>
       ∀ h : i.val < s.val.length, s.val[i.val]'h = 0#u32 ⦄ := by
     unfold graph.ready_words_loop
@@ -257,7 +277,7 @@ private theorem i64_neg_ok (a : I64)
   step; omega
 
 theorem dyn_bucket_start_in_bounds (handle : U64) :
-    graph.dyn_bucket_start handle ⦃ r => r.val < 8192 ⦄ := by
+    graph.dyn_bucket_start handle ⦃ r => r.val < 32768 ⦄ := by
   unfold graph.dyn_bucket_start graph.MAX_GRAPH_NODES
   step*
   have h : (i3 &&& i5).val ≤ i5.val := by
@@ -576,10 +596,10 @@ theorem dyn_resolve_timestamps_spec (s_raw e_raw : U64) (offset : I64) :
 
 theorem dyn_row_slots_valid_spec (next_slot : U32) :
     graph.dyn_row_slots_valid next_slot ⦃ b =>
-      b = true ↔ 0 < next_slot.val ∧ next_slot.val ≤ 8193 ⦄ := by
+      b = true ↔ 0 < next_slot.val ∧ next_slot.val ≤ 32769 ⦄ := by
   unfold graph.dyn_row_slots_valid graph.MAX_GRAPH_NODES
   step*
-  have hi2 : i2.val = 8193 := by rw [i2_post]; scalar_tac
+  have hi2 : i2.val = 32769 := by rw [i2_post]; scalar_tac
   simp only [decide_eq_true_eq]
   scalar_tac
 
@@ -588,7 +608,7 @@ theorem parse_budget_step_spec (acc : U32) (byte : U8) :
     graph.parse_budget_step acc byte ⦃ r =>
       (r = .None ↔ byte.val < 48 ∨ byte.val > 57) ∧
       ∀ v, r = .Some v →
-        v.val ≤ 4096 ∧ v.val = min 4096 (acc.val * 10 + (byte.val - 48)) ⦄ := by
+        v.val ≤ 16384 ∧ v.val = min 16384 (acc.val * 10 + (byte.val - 48)) ⦄ := by
   unfold graph.parse_budget_step graph.MAX_GRAPH_NODES
   by_cases hlo : byte < 48#u8
   · simp only [hlo, ↓reduceIte, spec_ok]
@@ -603,31 +623,31 @@ theorem parse_budget_step_spec (acc : U32) (byte : U8) :
       step as ⟨i, hi⟩
       step as ⟨digit, hdigit⟩
       step as ⟨cap, hcap⟩
-      have hcap4096 : cap.val = 4096 := by scalar_tac
+      have hcap16384 : cap.val = 16384 := by scalar_tac
       have hdv : digit.val = byte.val - 48 := by scalar_tac
       by_cases hacc : acc >= cap
       · simp only [hacc, ↓reduceIte, spec_ok]
-        have hacc_ge : 4096 ≤ acc.val := by scalar_tac
+        have hacc_ge : 16384 ≤ acc.val := by scalar_tac
         refine ⟨⟨fun h => (nomatch h), fun h => by omega⟩, ?_⟩
         intro v hv
         injection hv with hv
         subst hv
         omega
       · simp only [hacc, ↓reduceIte]
-        have hacc_lt : acc.val < 4096 := by scalar_tac
+        have hacc_lt : acc.val < 16384 := by scalar_tac
         step as ⟨i1, hi1⟩
         step as ⟨next, hnext⟩
         have hnv : next.val = acc.val * 10 + (byte.val - 48) := by scalar_tac
         by_cases hgt : next > cap
         · simp only [hgt, ↓reduceIte, spec_ok]
-          have hnext_gt : 4096 < next.val := by scalar_tac
+          have hnext_gt : 16384 < next.val := by scalar_tac
           refine ⟨⟨fun h => (nomatch h), fun h => by omega⟩, ?_⟩
           intro v hv
           injection hv with hv
           subst hv
           omega
         · simp only [hgt, ↓reduceIte, spec_ok]
-          have hnext_le : next.val ≤ 4096 := by scalar_tac
+          have hnext_le : next.val ≤ 16384 := by scalar_tac
           refine ⟨⟨fun h => (nomatch h), fun h => by omega⟩, ?_⟩
           intro v hv
           injection hv with hv
@@ -636,20 +656,20 @@ theorem parse_budget_step_spec (acc : U32) (byte : U8) :
 
 theorem graph_storage_bytes_spec (count work_size : Usize) :
     graph.graph_storage_bytes count work_size ⦃ r =>
-      (r ≠ .None ↔ 0 < count.val ∧ count.val ≤ 4096 ∧ 0 < work_size.val ∧ work_size.val ≤ 4096) ∧
+      (r ≠ .None ↔ 0 < count.val ∧ count.val ≤ 16384 ∧ 0 < work_size.val ∧ work_size.val ≤ 4096) ∧
       ∀ b, r = .Some b →
-        0 < b.val ∧ b.val = count.val * (work_size.val + 16) ∧ b.val ≤ 4096 * 4112 ⦄ := by
+        0 < b.val ∧ b.val = count.val * (work_size.val + 16) ∧ b.val ≤ 16384 * 4112 ⦄ := by
   unfold graph.graph_storage_bytes graph.MAX_GRAPH_NODES
   by_cases hc0 : count = 0#usize
   · simp only [hc0, ↓reduceIte, spec_ok]
     refine ⟨⟨fun h => absurd rfl h, fun h => by scalar_tac⟩, fun _ h => (nomatch h)⟩
   · simp only [hc0, ↓reduceIte]
     have hcpos : 0 < count.val := by scalar_tac
-    by_cases hchi : count > 4096#usize
+    by_cases hchi : count > 16384#usize
     · simp only [hchi, ↓reduceIte, spec_ok]
       refine ⟨⟨fun h => absurd rfl h, fun h => by scalar_tac⟩, fun _ h => (nomatch h)⟩
     · simp only [hchi, ↓reduceIte]
-      have hcle : count.val ≤ 4096 := by scalar_tac
+      have hcle : count.val ≤ 16384 := by scalar_tac
       by_cases hw0 : work_size = 0#usize
       · simp only [hw0, ↓reduceIte, spec_ok]
         refine ⟨⟨fun h => absurd rfl h, fun h => by scalar_tac⟩, fun _ h => (nomatch h)⟩
@@ -661,7 +681,7 @@ theorem graph_storage_bytes_spec (count work_size : Usize) :
         · simp only [hwhi, ↓reduceIte]
           have hwle : work_size.val ≤ 4096 := by scalar_tac
           step as ⟨i, hi⟩
-          have hmul_le : count.val * i.val ≤ 4096 * 4112 :=
+          have hmul_le : count.val * i.val ≤ 16384 * 4112 :=
             Nat.mul_le_mul hcle (by omega)
           step as ⟨i1, hi1⟩
           refine ⟨⟨fun _ => ⟨hcpos, hcle, hwpos, hwle⟩, fun _ h => (nomatch h)⟩, ?_⟩
@@ -675,7 +695,7 @@ theorem graph_storage_bytes_spec (count work_size : Usize) :
           exact ⟨by omega, hmul, by omega⟩
 
 theorem capture_bucket_start_in_bounds (node : U64) :
-    graph.capture_bucket_start node ⦃ r => r.val < 16384 ⦄ := by
+    graph.capture_bucket_start node ⦃ r => r.val < 65536 ⦄ := by
   unfold graph.capture_bucket_start graph.CAPTURE_CAP graph.MAX_GRAPH_NODES
   step*
   have h : (i1 &&& i3).val ≤ i3.val := by
@@ -686,26 +706,26 @@ theorem capture_bucket_start_in_bounds (node : U64) :
 
 theorem ptx_drain_split_spec (head count : Usize) :
     graph.ptx_drain_split head count ⦃ r =>
-      (r ≠ .None ↔ head.val < 64 ∧ 0 < count.val ∧ count.val ≤ 64) ∧
+      (r ≠ .None ↔ head.val < 256 ∧ 0 < count.val ∧ count.val ≤ 256) ∧
       ∀ f s, r = .Some (f, s) →
-        0 < f.val ∧ head.val + f.val ≤ 64 ∧ f.val + s.val = count.val ∧
-        s.val ≤ head.val ∧ (0 < s.val → head.val + f.val = 64) ⦄ := by
-  unfold graph.ptx_drain_split
-  by_cases hh : head >= 64#usize
+        0 < f.val ∧ head.val + f.val ≤ 256 ∧ f.val + s.val = count.val ∧
+        s.val ≤ head.val ∧ (0 < s.val → head.val + f.val = 256) ⦄ := by
+  unfold graph.ptx_drain_split graph.STAMP_REPLAY_CAP
+  by_cases hh : head >= 256#usize
   · simp only [hh, ↓reduceIte, spec_ok]
     refine ⟨⟨fun h => absurd rfl h, fun h => by scalar_tac⟩, fun _ _ h => (nomatch h)⟩
   · simp only [hh, ↓reduceIte]
-    have hhlt : head.val < 64 := by scalar_tac
+    have hhlt : head.val < 256 := by scalar_tac
     by_cases hc0 : count = 0#usize
     · simp only [hc0, ↓reduceIte, spec_ok]
       refine ⟨⟨fun h => absurd rfl h, fun h => by scalar_tac⟩, fun _ _ h => (nomatch h)⟩
     · simp only [hc0, ↓reduceIte]
       have hcpos : 0 < count.val := by scalar_tac
-      by_cases hchi : count > 64#usize
+      by_cases hchi : count > 256#usize
       · simp only [hchi, ↓reduceIte, spec_ok]
         refine ⟨⟨fun h => absurd rfl h, fun h => by scalar_tac⟩, fun _ _ h => (nomatch h)⟩
       · simp only [hchi, ↓reduceIte]
-        have hcle : count.val ≤ 64 := by scalar_tac
+        have hcle : count.val ≤ 256 := by scalar_tac
         step as ⟨tail, htail⟩
         by_cases hct : count < tail
         · simp only [hct, ↓reduceIte, bind_ok]
@@ -815,7 +835,7 @@ theorem graph_describe_kind_spec (ty : I32) :
 
 private theorem graph_child_range_loop0_spec
     (originals : Slice U64) (count : Usize) (container : U64)
-    (hlen : count.val ≤ originals.val.length) (hcap : count.val ≤ 4096) :
+    (hlen : count.val ≤ originals.val.length) (hcap : count.val ≤ 16384) :
     graph.graph_child_range_loop0 originals count container 0#usize ⦃ f =>
       f.val ≤ count.val ∧
       (∀ i (hi : i < originals.val.length), i < f.val → originals.val[i]'hi ≠ container) ∧
@@ -859,7 +879,7 @@ private theorem graph_child_range_loop0_spec
 
 private theorem graph_child_range_loop1_spec
     (originals : Slice U64) (count : Usize) (container : U64) (first : Usize)
-    (hlen : count.val ≤ originals.val.length) (_hcap : count.val ≤ 4096)
+    (hlen : count.val ≤ originals.val.length) (_hcap : count.val ≤ 16384)
     (hfirst : first.val < count.val)
     (hmatch : originals.val[first.val]'(by omega) = container) :
     graph.graph_child_range_loop1 originals count container first ⦃ e =>
@@ -906,7 +926,7 @@ private theorem graph_child_range_loop1_spec
 theorem graph_child_range_spec (originals : Slice U64) (count : Usize) (container : U64) :
     graph.graph_child_range originals count container ⦃ r =>
       (r ≠ .None ↔
-        count.val ≤ originals.val.length ∧ count.val ≤ 4096 ∧
+        count.val ≤ originals.val.length ∧ count.val ≤ 16384 ∧
         ∃ i : Nat, ∃ hi : i < originals.val.length, i < count.val ∧ originals.val[i]'hi = container) ∧
       ∀ f e, r = .Some (f, e) →
         f.val < e.val ∧ e.val ≤ count.val ∧ count.val ≤ originals.val.length ∧
@@ -921,11 +941,11 @@ theorem graph_child_range_spec (originals : Slice U64) (count : Usize) (containe
     refine ⟨⟨fun h => absurd rfl h, fun h => by scalar_tac⟩, fun _ _ h => (nomatch h)⟩
   · simp only [hlen, ↓reduceIte]
     have hle_len : count.val ≤ originals.val.length := by scalar_tac
-    by_cases hcap : count > 4096#usize
+    by_cases hcap : count > 16384#usize
     · simp only [hcap, ↓reduceIte, spec_ok]
       refine ⟨⟨fun h => absurd rfl h, fun h => by scalar_tac⟩, fun _ _ h => (nomatch h)⟩
     · simp only [hcap, ↓reduceIte]
-      have hle_cap : count.val ≤ 4096 := by scalar_tac
+      have hle_cap : count.val ≤ 16384 := by scalar_tac
       apply spec_bind (graph_child_range_loop0_spec originals count container hle_len hle_cap)
       intro first ⟨hf_le, hf_prev, hf_eq⟩
       by_cases hnone : first = count
@@ -950,38 +970,45 @@ theorem graph_child_range_spec (originals : Slice U64) (count : Usize) (containe
 
 theorem write_small_dec_spec (val : Usize) (out : Array U8 80#usize) (pos : Usize) :
     graph.write_small_dec val out pos ⦃ res =>
-      (val.val > 4096 ∨ pos.val > 70 → res.1 = pos ∧ res.2 = out) ∧
-      (val.val ≤ 4096 ∧ pos.val ≤ 70 →
-        pos.val + 1 ≤ res.1.val ∧ res.1.val ≤ pos.val + 4 ∧
+      (val.val > 16384 ∨ pos.val > 70 → res.1 = pos ∧ res.2 = out) ∧
+      (val.val ≤ 16384 ∧ pos.val ≤ 70 →
+        pos.val + 1 ≤ res.1.val ∧ res.1.val ≤ pos.val + 5 ∧
         (val.val < 10 → res.1.val = pos.val + 1) ∧
         (10 ≤ val.val ∧ val.val < 100 → res.1.val = pos.val + 2) ∧
         (100 ≤ val.val ∧ val.val < 1000 → res.1.val = pos.val + 3) ∧
-        (1000 ≤ val.val → res.1.val = pos.val + 4)) ⦄ := by
+        (1000 ≤ val.val ∧ val.val < 10000 → res.1.val = pos.val + 4) ∧
+        (10000 ≤ val.val → res.1.val = pos.val + 5)) ⦄ := by
   unfold graph.write_small_dec graph.MAX_GRAPH_NODES
-  by_cases hv : val > 4096#usize
+  by_cases hv : val > 16384#usize
   · simp only [hv, ↓reduceIte, spec_ok]
     exact ⟨fun _ => ⟨trivial, trivial⟩, fun h => by scalar_tac⟩
   · simp only [hv, ↓reduceIte]
-    have hvle : val.val ≤ 4096 := by scalar_tac
+    have hvle : val.val ≤ 16384 := by scalar_tac
     by_cases hp : pos > 70#usize
     · simp only [hp, ↓reduceIte, spec_ok]
       exact ⟨fun _ => ⟨trivial, trivial⟩, fun h => by scalar_tac⟩
     · simp only [hp, ↓reduceIte]
       have hple : pos.val ≤ 70 := by scalar_tac
-      by_cases h1000 : val >= 1000#usize
-      · have h100 : val >= 100#usize := by scalar_tac
+      by_cases h10000 : val >= 10000#usize
+      · have h1000 : val >= 1000#usize := by scalar_tac
+        have h100 : val >= 100#usize := by scalar_tac
         have h10 : val >= 10#usize := by scalar_tac
-        simp only [h1000, h100, h10, ↓reduceIte]
+        simp only [h10000, h1000, h100, h10, ↓reduceIte]
         step*
-      · by_cases h100 : val >= 100#usize
-        · have h10 : val >= 10#usize := by scalar_tac
-          simp only [h1000, h100, h10, ↓reduceIte, bind_ok]
+      · by_cases h1000 : val >= 1000#usize
+        · have h100 : val >= 100#usize := by scalar_tac
+          have h10 : val >= 10#usize := by scalar_tac
+          simp only [h10000, h1000, h100, h10, ↓reduceIte, bind_ok]
           step*
-        · by_cases h10 : val >= 10#usize
-          · simp only [h1000, h100, h10, ↓reduceIte, bind_ok]
+        · by_cases h100 : val >= 100#usize
+          · have h10 : val >= 10#usize := by scalar_tac
+            simp only [h10000, h1000, h100, h10, ↓reduceIte, bind_ok]
             step*
-          · simp only [h1000, h100, h10, ↓reduceIte, bind_ok]
-            step*
+          · by_cases h10 : val >= 10#usize
+            · simp only [h10000, h1000, h100, h10, ↓reduceIte, bind_ok]
+              step*
+            · simp only [h10000, h1000, h100, h10, ↓reduceIte, bind_ok]
+              step*
 
 private theorem copy_label_bytes_loop_spec
     (src : Slice U8) (out : Array U8 80#usize) (pos : Usize)
@@ -1024,26 +1051,26 @@ theorem format_graph_label_spec (sources kernels : Usize) (out : Array U8 80#usi
     graph.format_graph_label sources kernels out ⦃ res =>
       res.1.val < 80 ∧
       (∀ h : res.1.val < res.2.val.length, res.2.val[res.1.val]'h = 0#u8) ∧
-      (sources.val > 4096 ∨ kernels.val > 4096 → res.1.val = 0) ∧
-      (sources.val ≤ 4096 ∧ kernels.val ≤ 4096 → 25 ≤ res.1.val ∧ res.1.val ≤ 31) ⦄ := by
+      (sources.val > 16384 ∨ kernels.val > 16384 → res.1.val = 0) ∧
+      (sources.val ≤ 16384 ∧ kernels.val ≤ 16384 → 25 ≤ res.1.val ∧ res.1.val ≤ 33) ⦄ := by
   unfold graph.format_graph_label graph.MAX_GRAPH_NODES
     CoreModels.core.array.Array.as_slice CoreModels.rust_primitives.slice.array_as_slice
-  by_cases hs : sources > 4096#usize
+  by_cases hs : sources > 16384#usize
   · simp only [hs, ↓reduceIte]
     step as ⟨out1, hout1⟩
     refine ⟨by scalar_tac, ?_, fun _ => rfl, fun h => by scalar_tac⟩
     intro h
     simp [hout1]
   · simp only [hs, ↓reduceIte]
-    have hsle : sources.val ≤ 4096 := by scalar_tac
-    by_cases hk : kernels > 4096#usize
+    have hsle : sources.val ≤ 16384 := by scalar_tac
+    by_cases hk : kernels > 16384#usize
     · simp only [hk, ↓reduceIte]
       step as ⟨out1, hout1⟩
       refine ⟨by scalar_tac, ?_, fun _ => rfl, fun h => by scalar_tac⟩
       intro h
       simp [hout1]
     · simp only [hk, ↓reduceIte]
-      have hkle : kernels.val ≤ 4096 := by scalar_tac
+      have hkle : kernels.val ≤ 16384 := by scalar_tac
       simp only [bind_ok]
       apply spec_bind (copy_label_bytes_spec _ out 0#usize)
       intro ⟨pos, out1⟩ ⟨_, hpos⟩

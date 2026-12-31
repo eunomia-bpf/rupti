@@ -496,6 +496,25 @@ static void extensions(Handle driver) {
     assert(extra[10] == 19 * 8);
     assert(after[5] - before[5] == 19 * 9 && after[1] - before[1] == 19 * 9 + 1);
     assert(after[0] - before[0] == 19);
+    // Issue #85: non-etbl LD_PRELOAD graph-exec update APIs must refresh without drops.
+    int (*set_kn)(Handle, Handle, const void *) = dlsym(RTLD_DEFAULT, "cuGraphExecKernelNodeSetParams");
+    int (*upd_v1)(Handle, Handle, Handle *, int *) = dlsym(RTLD_DEFAULT, "cuGraphExecUpdate");
+    int (*upd_v2)(Handle, Handle, void *) = dlsym(RTLD_DEFAULT, "cuGraphExecUpdate_v2");
+    assert(set_kn && upd_v1 && upd_v2);
+    struct { Handle f; Dim grid, block; U shared; Handle *args, *extra; } upd_kp = {
+        (Handle)78, {7, 2, 3}, {32, 4, 1}, 16, NULL, NULL};
+    OK(set_kn(exec, (Handle)2100, &upd_kp));
+    Handle err_node = NULL;
+    int upd_res = -1;
+    OK(upd_v1(exec, (Handle)8, &err_node, &upd_res));
+    assert(upd_res == 0);
+    int upd_info[8] = {-1};
+    OK(upd_v2(exec, (Handle)8, upd_info));
+    assert(upd_info[0] == 0);
+    OK(cuGraphLaunch(exec, STREAM));
+    OK(cuCtxSynchronize());
+    OK(cuptiActivityFlushAll(1));
+    assert(extra[10] == 20 * 8);
     OK(cuGraphExecDestroy(exec));
     assert(notices[3][19] == 1);
     OK(cuptiUnsubscribe(sub));

@@ -181,19 +181,19 @@ theorem graph_stamp_offset_spec (bank slot row_slots : Usize) :
       match r with
       | .None => True
       | .Some off =>
-          bank.val < 64 ∧ 0 < row_slots.val ∧ row_slots.val ≤ 8193 ∧
+          bank.val < 256 ∧ 0 < row_slots.val ∧ row_slots.val ≤ 32769 ∧
           slot.val < row_slots.val ∧ off.val = bank.val * row_slots.val + slot.val ∧
-          off.val < 64 * row_slots.val ⦄ := by
-  unfold graph_stamp_offset
+          off.val < 256 * row_slots.val ⦄ := by
+  unfold graph_stamp_offset graph.STAMP_REPLAY_CAP graph.MAX_GRAPH_NODES
   step*
-  have hb : bank.val < 64 := by scalar_tac
-  have hr : row_slots.val ≤ 8193 := by scalar_tac
+  have hb : bank.val < 256 := by scalar_tac
+  have hr : row_slots.val ≤ 32769 := by scalar_tac
   have hs : slot.val < row_slots.val := by scalar_tac
   have h1 : bank.val * row_slots.val + slot.val < (bank.val + 1) * row_slots.val := by
     rw [Nat.add_mul, Nat.one_mul]; omega
-  have h2 : (bank.val + 1) * row_slots.val ≤ 64 * row_slots.val :=
+  have h2 : (bank.val + 1) * row_slots.val ≤ 256 * row_slots.val :=
     Nat.mul_le_mul_right _ (by omega)
-  have hi : i1.val = bank.val * row_slots.val + slot.val := by scalar_tac
+  have hi : i3.val = bank.val * row_slots.val + slot.val := by scalar_tac
   omega
 
 
@@ -847,6 +847,27 @@ theorem etbl_is_graph_update_spec (id : U32) :
   by_cases h8 : id = 714#u32
   · simp [h8, spec_ok]
   · simp [h1, h2, h3, h4, h5, h6, h7, h8, spec_ok]
+
+theorem etbl_runtime_graph_update_to_driver_spec (cbid : U32) :
+    etbl_runtime_graph_update_to_driver cbid ⦃ r =>
+      (r = .Some 538#u32 ↔ cbid = 326#u32) ∧
+      (r = .Some 563#u32 ↔ cbid = 333#u32) ∧
+      (r = .Some 696#u32 ↔ cbid = 335#u32) ∧
+      (r = .Some 586#u32 ↔ cbid = 361#u32) ∧
+      (r = .Some 714#u32 ↔ cbid = 447#u32) ∧
+      (∀ d, r = .Some d → etbl_is_graph_update d = ok true) ⦄ := by
+  unfold etbl_runtime_graph_update_to_driver
+  split
+  · simp [etbl_is_graph_update]; decide
+  · simp [etbl_is_graph_update]; decide
+  · simp [etbl_is_graph_update]; decide
+  · simp [etbl_is_graph_update]; decide
+  · simp [etbl_is_graph_update]; decide
+  · rename_i h1 h2 h3 h4 h5
+    simp only [spec_ok, reduceCtorEq, false_iff, false_implies, implies_true, and_true]
+    exact ⟨fun h => h1 (by subst h; rfl), fun h => h2 (by subst h; rfl),
+           fun h => h3 (by subst h; rfl), fun h => h4 (by subst h; rfl),
+           fun h => h5 (by subst h; rfl)⟩
 
 theorem etbl_is_ptsz_api_spec (domain id : U32) :
     etbl_is_ptsz_api domain id ⦃ b =>
