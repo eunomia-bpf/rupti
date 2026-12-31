@@ -72,9 +72,12 @@ def adapters():
         "if!data.is_null()&&state::can_call(){ifletSome(cb)=done",
         "ifletOk(Some(pair))=state::callbacks(){if!state::can_call(){return;}unsafe{(*buffer).done=Some(pair.complete);(pair.request)(",
         "letnext=ring::gate(old,close,GENERATION.load(Ordering::Relaxed));ifnext==old{returnfalse;}",
-        "letregistered=!foreign_pid()&&install_fork_marker();",
+        "letmarker_ok=install_fork_marker();"
+        "letatfork_ok=unsafe{pthread_atfork(None,None,Some(on_fork))}==0;"
+        "letregistered=!foreign_pid()&&(marker_ok||atfork_ok);",
         "madvise(page,TLS_PAGE_BYTES,MADV_WIPEONFORK)",
-        "if!marker.is_null()&&unsafe{marker.read_volatile()}==0{on_fork();returntrue;}",
+        "if!marker.is_null()&&unsafe{marker.read_volatile()}==0{unsafe{on_fork()};}"
+        "GENERATION.load(Ordering::Relaxed)==u32::MAX",
         "if!registered{letg=ring::fork_event(GENERATION.load(Ordering::Relaxed),false,false);",
         "on_fork(){letg=ring::fork_event(GENERATION.load(Ordering::Relaxed),true,true);",
         "letg=ring::fork_gen(GENERATION.load(Ordering::Relaxed),false);",

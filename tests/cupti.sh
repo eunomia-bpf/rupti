@@ -134,16 +134,19 @@ for major in 12 13; do
   compile -DPARITY_RUNTIME -fPIC -shared tests/cupti/cupti_parity_test.c -Wl,-soname,"$runtime" -o "$dir/$runtime"
   (unset LD_PRELOAD
    run RUPTI_FORCE_EVENTS=0 "$dir/parity" "$dir/libcuda.so.1" "$dir/$runtime" "$out/libcupti.so.$major" private
-   (export RUPTI_DEBUG=1; run RUPTI_FORCE_EVENTS=1 "$dir/parity" "$dir/libcuda.so.1" "$dir/$runtime" "$out/libcupti.so.$major" public) 2>"$dir/debug_events.err"
+   (export RUPTI_DEBUG=1; run RUPTI_FORCE_EVENTS=1 "$dir/parity" "$dir/libcuda.so.1" "$dir/$runtime" "$out/libcupti.so.$major" public) 2>"$dir/debug_events.err" ||
+     { cat "$dir/debug_events.err" >&2; exit 1; }
    test ! -s "$dir/debug_events.err")
 done
 compile -DETBL_DRIVER -fPIC -shared tests/cupti/cupti_etbl_test.c tests/cupti/cupti_graph_scale_test.c -Wl,-soname,libcuda.so.1 -o "$dir/libcuda.so.1"
 for major in 12 13; do
   compile tests/cupti/cupti_etbl_test.c -L"$dir" -L"$out" -l:libcupti.so.$major -l:libcuda.so.1 \
     -Wl,-rpath,'$ORIGIN:$ORIGIN/..' -o "$dir/etbl"
-  (export RUPTI_DEBUG=1; run RUPTI_FORCE_EVENTS=0 "$dir/etbl") 2>"$dir/debug_etbl.err"
+  (export RUPTI_DEBUG=1; run RUPTI_FORCE_EVENTS=0 "$dir/etbl") 2>"$dir/debug_etbl.err" ||
+    { cat "$dir/debug_etbl.err" >&2; exit 1; }
   test ! -s "$dir/debug_etbl.err"
-  (export RUPTI_DEBUG=1 RUPTI_FORCE_EVENTS=0; run LD_PRELOAD="$out/libcupti.so.$major" "$dir/etbl") 2>"$dir/debug_etbl_preload.err"
+  (export RUPTI_DEBUG=1 RUPTI_FORCE_EVENTS=0; run LD_PRELOAD="$out/libcupti.so.$major" "$dir/etbl") 2>"$dir/debug_etbl_preload.err" ||
+    { cat "$dir/debug_etbl_preload.err" >&2; exit 1; }
   test ! -s "$dir/debug_etbl_preload.err"
   compile tests/cupti/cupti_graph_scale_test.c -L"$dir" -L"$out" -l:libcupti.so.$major -l:libcuda.so.1 \
     -Wl,-rpath,'$ORIGIN:$ORIGIN/..' -pthread -o "$dir/scale"

@@ -218,6 +218,11 @@ extern "C" {
     fn getpid() -> c_int;
     fn gettid() -> c_int;
     fn pthread_self() -> usize;
+    fn pthread_atfork(
+        prepare: Option<unsafe extern "C" fn()>,
+        parent: Option<unsafe extern "C" fn()>,
+        child: Option<unsafe extern "C" fn()>,
+    ) -> c_int;
     fn madvise(addr: *mut c_void, length: usize, advice: c_int) -> c_int;
     fn dladdr(addr: *const c_void, info: *mut DlInfo) -> c_int;
     fn dlopen(filename: *const c_char, flags: c_int) -> *mut c_void;
@@ -413,8 +418,7 @@ pub(crate) fn users_exiting() -> bool {
 pub(crate) fn in_fork_child() -> bool {
     let marker = FORK_MARKER.load(Ordering::Acquire);
     if !marker.is_null() && unsafe { marker.read_volatile() } == 0 {
-        on_fork();
-        return true;
+        unsafe { on_fork() };
     }
     GENERATION.load(Ordering::Relaxed) == u32::MAX
 }
@@ -472,8 +476,8 @@ pub(crate) fn foreign_pid() -> bool {
     OWNER.load(Ordering::Relaxed) != cur
 }
 
-// Linux zeroes this private anonymous mapping before the child can run.
-// No loader callbacks and no getpid syscall on the dispatch path.
+// Where supported, Linux wipes this page before even the first child handler.
+// Dispatch checks the marker and generation without a syscall.
 static FORK_MARKER: AtomicPtr<u8> = AtomicPtr::new(null_mut());
 
 fn install_fork_marker() -> bool {
@@ -491,7 +495,7 @@ fn install_fork_marker() -> bool {
     true
 }
 
-fn on_fork() {
+unsafe extern "C" fn on_fork() {
     let g = ring::fork_event(GENERATION.load(Ordering::Relaxed), true, true);
     GENERATION.store(g, Ordering::SeqCst);
 }
@@ -822,7 +826,10 @@ fn configure_nvtx_injection_env() {
 
 #[no_mangle]
 pub(crate) extern "C" fn rust_cupti_init() {
-    let registered = !foreign_pid() && install_fork_marker();
+    // Older QEMU can report success without wiping the page. Always register both.
+    let marker_ok = install_fork_marker();
+    let atfork_ok = unsafe { pthread_atfork(None, None, Some(on_fork)) } == 0;
+    let registered = !foreign_pid() && (marker_ok || atfork_ok);
     if !registered {
         let g = ring::fork_event(GENERATION.load(Ordering::Relaxed), false, false);
         GENERATION.store(g, Ordering::SeqCst);
