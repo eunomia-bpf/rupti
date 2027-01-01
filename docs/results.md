@@ -29,18 +29,18 @@ to any later revision.
 
 | Check | Result |
 | --- | --- |
-| Lean audit | 3,075 theorems across 30,265 audited declarations. Zero proof holes. Only `propext`, `Classical.choice` and `Quot.sound` were allowed. |
+| Lean audit | 3,150 theorems across 30,883 audited declarations. Zero proof holes. Only `propext`, `Classical.choice` and `Quot.sound` were allowed. |
 | Extraction and mutation tests | The generated files matched byte for byte. All three original proofs passed and all three mutations were rejected. |
 | Module checks | All 59 compiled module hashes matched. The largest observed peak RSS was 7,967,956 KiB (7.60 GiB) for `RuntimeOrder/Ownership.lean`. The two activity configuration modules used 2,855,648 KiB (core) and 5,302,784 KiB (runtime). |
-| Extracted functions | 642/642 production, 896/896 including 254 loop definitions and bodies |
-| Control flow | 2,808 MIR bodies and 37,119 blocks across 45/45 Rust files, 1,273 `Requires` claims in 1,271 theorems |
-| Production code | 35,410 SLOC, including 10,906 verified core (30.80%) and 24,504 native TCB (69.20%) |
-| Native code | 24,391 FFI/C SLOC (2,457 FFI, 21,723 CUPTI, 211 headers) and 113 atomic adapter SLOC |
-| Rust FFI and CUPTI | 1,927 `unsafe` blocks, zero `transmute` uses, maximum cyclomatic complexity 20 |
+| Extracted functions | 674/674 production, 940/940 including 266 loop definitions and bodies |
+| Control flow | 2,956 MIR bodies and 39,199 blocks across 48/48 Rust files, 1,274 `Requires` claims in 1,272 theorems |
+| Production code | 38,146 SLOC, including 11,694 verified core (30.66%) and 26,452 native TCB (69.34%) |
+| Native code | 26,339 FFI/C SLOC (2,827 FFI, 23,295 CUPTI, 217 headers) and 113 atomic adapter SLOC |
+| Rust FFI and CUPTI | 2,119 `unsafe` blocks, zero `transmute` uses, maximum cyclomatic complexity 20 |
 | Production Rust cyclomatic complexity | Maximum 20, including 10 for `metric_value`, 14 for `stream_start_slot_ops`, 18 for `start_attempt_ops` and 12 for `discard_stream_backlog_ops` |
-| Rust tests | 52 collector, 3 CUPTI and 91 standalone OpenRM tests passed. All 6 PM tests also passed in release mode. |
-| Native ABI | 57 collector exports and 75 versioned CUPTI exports per profile. Both x86-64 CUPTI builds used 66 bytes of `PT_TLS` and 23,808 bytes of `.data`. |
-| Negative cases | 795/795 passed across 371 C ABI and DMA cases and 212 per CUPTI profile |
+| Rust tests | 52 collector, 4 CUPTI and 91 standalone OpenRM tests passed. All 6 PM tests also passed in release mode. |
+| Native ABI | 62 collector exports and 87 versioned CUPTI exports per profile. Both x86-64 CUPTI builds used 66 bytes of `PT_TLS` and 26,624 bytes of `.data`. |
+| Negative cases | 883/883 passed across 391 C ABI and DMA cases and 246 per CUPTI profile |
 
 Miri passed all 52 tests in the `rupti` workspace crate with eight
 integer-to-pointer cast warnings in the profiler tests. The 91 standalone
@@ -692,7 +692,7 @@ The CI test suites run without GPU hardware using a simulated CUDA driver.
 Native x86-64 and QEMU AArch64 runs cover the shared and static C libraries,
 the diamond graph, OpenRM permission and reservation failures, DMA decoding,
 both CUDA 12 and CUDA 13 profiles and both late loading and preloading. Each
-profile supplies [75 versioned CUPTI functions](../tests/abi/cupti.abi).
+profile supplies [87 versioned CUPTI functions](../tests/abi/cupti.abi).
 The native tests enumerate all 58 PM metric spellings and submit each to
 the configuration API. They also exercise subscriber conflicts, callback
 state, per-thread error isolation and attribute size negotiation. A separate
@@ -716,14 +716,14 @@ request and when the probe passed the request through to the system.
 
 ### Negative cases
 
-[The negative suite](../tests/c/negative_security.c) passed **795/795 = 100%** (371 C ABI/DMA + 212 CUDA 12 + 212 CUDA 13)
+[The negative suite](../tests/c/negative_security.c) passed **883/883 = 100%** (391 C ABI/DMA + 246 CUDA 12 + 246 CUDA 13)
 on both native x86-64 and emulated AArch64 with the expanded ABI.
 
 | Suite | Rejected or safely suppressed per run |
 | --- | ---: |
-| C ABI and DMA reader | 371/371 = 100% |
-| CUDA 12 CUPTI | 212/212 = 100% |
-| CUDA 13 CUPTI | 212/212 = 100% |
+| C ABI and DMA reader | 391/391 = 100% |
+| CUDA 12 CUPTI | 246/246 = 100% |
+| CUDA 13 CUPTI | 246/246 = 100% |
 
 Each counted check requires the expected error or suppression. A rejected
 call with the wrong status fails the test. Setup, valid controls and LIFO

@@ -94,19 +94,19 @@ can vary with the linker, sysroot and build directory.
 
 | Check | Result on x86-64 Linux |
 | --- | --- |
-| Byte-identical extraction and proof audit | 3,075 theorems across 30,265 audited declarations |
-| Executable value semantics | 642/642 functions and 254/254 loop definitions and bodies (896/896 total) |
-| Control flow | 2,808 distinct MIR bodies and 37,119 blocks from 45/45 Rust files, 1,273 `Requires` claims in 1,271 theorems |
-| Production code | 35,410 SLOC, including 10,906 verified core (30.80%) and 24,504 native TCB (69.20%) |
-| Native code | 24,391 FFI/C SLOC (2,457 FFI, 21,723 CUPTI, 211 headers) and 113 atomic adapter SLOC |
-| Rust FFI and CUPTI | 1,927 `unsafe` blocks, zero `transmute` uses, maximum cyclomatic complexity 20 |
+| Byte-identical extraction and proof audit | 3,150 theorems across 30,883 audited declarations |
+| Executable value semantics | 674/674 functions and 266/266 loop definitions and bodies (940/940 total) |
+| Control flow | 2,956 distinct MIR bodies and 39,199 blocks from 48/48 Rust files, 1,274 `Requires` claims in 1,272 theorems |
+| Production code | 38,146 SLOC, including 11,694 verified core (30.66%) and 26,452 native TCB (69.34%) |
+| Native code | 26,339 FFI/C SLOC (2,827 FFI, 23,295 CUPTI, 217 headers) and 113 atomic adapter SLOC |
+| Rust FFI and CUPTI | 2,119 `unsafe` blocks, zero `transmute` uses, maximum cyclomatic complexity 20 |
 | Production Rust cyclomatic complexity | Maximum 20, including 10 for `metric_value`, 14 for `stream_start_slot_ops`, 18 for `start_attempt_ops` and 12 for `discard_stream_backlog_ops` |
-| Rust tests | 52 collector and 3 CUPTI tests, plus 91 standalone OpenRM tests. All 6 PM tests also pass in release mode. |
+| Rust tests | 52 collector and 4 CUPTI tests, plus 91 standalone OpenRM tests. All 6 PM tests also pass in release mode. |
 | Partial-provider teardown | 6/6 per CUDA profile, with zero unchecked stops |
-| Negative tests | 795/795 total, including 371/371 C ABI and DMA cases and 212/212 per CUPTI profile (12 and 13) |
-| Pinned exports | 57 collector functions including all 48 baseline names, 75 versioned CUPTI functions per profile |
+| Negative tests | 883/883 total, including 391/391 C ABI and DMA cases and 246/246 per CUPTI profile (12 and 13) |
+| Pinned exports | 62 collector functions including all 48 baseline names, 87 versioned CUPTI functions per profile |
 | CUPTI discovery | 38 bases, 58 spellings and 41 formulas. The longest name uses 63 bytes before the NUL. |
-| ELF checks | Only `libc.so.6` needed, maximum `GLIBC_2.34`, zero forbidden imports. Both CUPTI profiles use 66 bytes of TLS. Each has 23,808 bytes of `.data` on x86-64 and 23,784 on AArch64. |
+| ELF checks | Only `libc.so.6` needed, maximum `GLIBC_2.34`, zero forbidden imports. Both CUPTI profiles use 66 bytes of TLS. Each has 26,624 bytes of `.data` on x86-64 and 26,600 on AArch64. |
 
 The 52 collector tests also passed under Miri with eight integer-to-pointer
 cast warnings in the profiler tests.
@@ -184,7 +184,7 @@ generation against the writer's observations. Generations increase on
 reattachment and stay fixed across LTS updates. The C ABI preserves all
 48 upstream exports and adds the peak query, atomic open, five
 generation-bound operations, `rupti_pm_stream_credits` and
-`rupti_pm_supported_counters`, for 57 total. The basic snapshot, full
+`rupti_pm_supported_counters`, for 62 total. The basic snapshot, full
 snapshot and counter sample remain 32, 96 and 104 bytes respectively.
 
 [The generation test](../tests/abi/pm_generation.c) checks null and
@@ -922,8 +922,8 @@ records. Document migrations and review any baseline changes explicitly.
 
 [The layout reader](../tests/abi/abi.py) checks each public struct's size and
 alignment and each member's offset and size against [layout.abi](../tests/abi/layout.abi).
-[rupti.abi](../tests/abi/rupti.abi) fixes the 57 C exports.
-[cupti.abi](../tests/abi/cupti.abi) fixes 75 CUPTI names and their default
+[rupti.abi](../tests/abi/rupti.abi) fixes the 62 C exports.
+[cupti.abi](../tests/abi/cupti.abi) fixes 87 CUPTI names and their default
 versions for each of libcupti.so.12 and libcupti.so.13. The CUDA
 interposition hooks are separate. The tests compare real binaries and
 headers on each architecture. Symbol names alone cannot detect changed

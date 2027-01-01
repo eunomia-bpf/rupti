@@ -232,3 +232,89 @@ typedef struct {
     uint32_t count, session;
     uint64_t peak_dram_bps, peak_lts_sps;
 } ImageHeader;
+
+typedef struct __attribute__((aligned(8))) {
+    uint32_t pcSamplingStallReasonIndex;
+    uint32_t samples;
+} PcSamplingStallReason;
+
+typedef struct __attribute__((aligned(8))) {
+    size_t size;
+    uint64_t cubinCrc;
+    uint64_t pcOffset;
+    uint32_t functionIndex;
+    uint32_t pad;
+    char *functionName;
+    size_t stallReasonCount;
+    PcSamplingStallReason *stallReason;
+    uint32_t correlationId;
+} PcSamplingPCData;
+
+typedef struct __attribute__((aligned(8))) {
+    size_t size;
+    size_t collectNumPcs;
+    uint64_t totalSamples;
+    uint64_t droppedSamples;
+    size_t totalNumPcs;
+    size_t remainingNumPcs;
+    uint64_t rangeId;
+    PcSamplingPCData *pPcData;
+    uint64_t nonUsrKernelsTotalSamples;
+    uint8_t hardwareBufferFull;
+} PcSamplingData;
+
+typedef struct {
+    uint32_t attributeType;
+    int32_t attributeStatus;
+    uint64_t data[3];
+} PcSamplingConfigInfo;
+
+typedef struct {
+    size_t size;
+    void *pPriv;
+    void *ctx;
+} PcSamplingCtxParams;
+
+typedef struct {
+    size_t size;
+    void *pPriv;
+    void *ctx;
+    size_t numAttributes;
+    PcSamplingConfigInfo *pPCSamplingConfigurationInfo;
+} PcSamplingConfigParams;
+
+typedef struct {
+    size_t size;
+    void *pPriv;
+    void *ctx;
+    void *pcSamplingData;
+} PcSamplingGetDataParams;
+
+typedef struct {
+    size_t size;
+    void *pPriv;
+    void *ctx;
+    size_t *numStallReasons;
+} PcSamplingGetNumStallReasonsParams;
+
+typedef struct {
+    size_t size;
+    void *pPriv;
+    void *ctx;
+    size_t numStallReasons;
+    uint32_t *stallReasonIndex;
+    char **stallReasons;
+} PcSamplingGetStallReasonsParams;
+
+typedef struct {
+    size_t size;
+    size_t cubinSize;
+    const void *cubin;
+    uint64_t cubinCrc;
+} GetCubinCrcParams;
+
+typedef struct __attribute__((aligned(8))) {
+    uint32_t size;
+    uint32_t samplingPeriod;
+    uint32_t samplingPeriod2;
+} ActivityPcSamplingConfig;

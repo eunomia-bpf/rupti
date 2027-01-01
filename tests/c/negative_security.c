@@ -221,6 +221,27 @@ static void rm_checks(void) {
     REJECT(rupti_fecs_pop(&r, &h, data, 2, &out, &ready, &snap) == -EPROTO);
   }
   REJECT(rupti_pm_stop(&r, 0, 2) == -EINVAL);
+  REJECT(rupti_pc_stream_open(16, 0) == -EINVAL);
+  REJECT(rupti_pc_stream_start(16) == -EINVAL);
+  REJECT(rupti_pc_stream_start(0) == -ENODEV);
+  REJECT(rupti_pc_stream_stop(16) == -EINVAL);
+  REJECT(rupti_pc_stream_stop(0) == -ENODEV);
+  REJECT(rupti_pc_stream_close(16) == -EINVAL);
+  REJECT(rupti_pc_stream_close(0) == -ENODEV);
+  {
+    rupti_pc pc_out[4] = {{0}};
+    size_t pc_cnt = 0;
+    uint64_t pc_drop = 0;
+    int pc_ov = 0;
+    REJECT(rupti_pc_stream_drain(0, pc_out, 4, &pc_cnt, &pc_drop, &pc_ov) == -ENODEV);
+    EACH_BAD {
+      void *p = bad[i];
+      REJECT(rupti_pc_stream_drain(0, p, 4, &pc_cnt, &pc_drop, &pc_ov) == -EINVAL);
+      REJECT(rupti_pc_stream_drain(0, pc_out, 4, p, &pc_drop, &pc_ov) == -EINVAL);
+      REJECT(rupti_pc_stream_drain(0, pc_out, 4, &pc_cnt, p, &pc_ov) == -EINVAL);
+      REJECT(rupti_pc_stream_drain(0, pc_out, 4, &pc_cnt, &pc_drop, i == 2 ? (void *)(UINTPTR_MAX - 3) : p) == -EINVAL);
+    }
+  }
   map.size = 4096;
   map.address = (void *)(UINTPTR_MAX - 7);
   REJECT(rupti_rm_unmap(&r, &map) == -EINVAL);
@@ -638,8 +659,20 @@ static void suite(void) {
     REJECT(cuptiActivityGetNumDroppedRecords(NULL, 0, p) == 1);
     REJECT(cuptiActivityGetNextRecord(p, 40, &cursor) == 1);
     REJECT(cuptiActivityGetNextRecord(storage, 40, p) == 1);
+    REJECT(cuptiPCSamplingEnable(p) == 1);
+    REJECT(cuptiPCSamplingDisable(p) == 1);
+    REJECT(cuptiPCSamplingGetConfigurationAttribute(p) == 1);
+    REJECT(cuptiPCSamplingSetConfigurationAttribute(p) == 1);
+    REJECT(cuptiPCSamplingStart(p) == 1);
+    REJECT(cuptiPCSamplingStop(p) == 1);
+    REJECT(cuptiPCSamplingGetData(p) == 1);
+    REJECT(cuptiPCSamplingGetNumStallReasons(p) == 1);
+    REJECT(cuptiPCSamplingGetStallReasons(p) == 1);
+    REJECT(cuptiGetCubinCrc(p) == 1);
+    REJECT(cuptiActivityConfigurePCSampling(NULL, p) == 1);
   }
   REJECT(cuptiActivityGetNextRecord(storage, SIZE_MAX, &cursor) == 1);
+  REJECT(cuptiRegisterComputeCrcCallback(NULL) == 1);
   REJECT(cuptiActivityGetNextRecord(storage, 0, &cursor) == 12);
   REJECT(cuptiActivityGetNextRecord(storage, 3, &cursor) == 1);
   storage[0] = 5;

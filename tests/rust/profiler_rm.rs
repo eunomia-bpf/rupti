@@ -432,10 +432,12 @@ mod counters {
 }
 #[path = "../../src/ffi/profiler.rs"]
 mod profiler;
+#[path = "../../src/ffi/pc_stream.rs"]
+mod pc_stream_ffi;
 use common::{__errno_location, SavedErrno};
 use rupti::ring;
 use rupti::{
-    counter_ops, fecs, pc,
+    counter_ops, fecs, pc, pc_stream,
     pma::{self, *},
     profiler_ops, report,
     ring::Record,
@@ -6239,4 +6241,402 @@ fn reprogram_pending_mux_does_not_duplicate_dirty_count() {
     );
     counters::reprogram_muxes();
     assert_eq!(counters::rupti_pm_auto_close_gen(0, peaks[2]), 0);
+}
+
+#[cfg(test)]
+fn pack_pc_packet(tpc: u32, dropped: bool, payload: &[u8]) -> [u32; 8] {
+    assert!(payload.len() <= 28);
+    let mut raw = [0u8; 32];
+    let hdr = (payload.len() as u32 & 31)
+        | ((tpc & 255) << 8)
+        | (((tpc >> 8) & 7) << 25)
+        | if dropped { 0x1000_0000 } else { 0 };
+    raw[4..8].copy_from_slice(&hdr.to_le_bytes());
+    for (j, &b) in payload.iter().enumerate() {
+        raw[if j < 4 { j } else { j + 4 }] = b;
+    }
+    let mut words = [0u32; 8];
+    for (i, w) in words.iter_mut().enumerate() {
+        *w = u32::from_le_bytes([raw[i * 4], raw[i * 4 + 1], raw[i * 4 + 2], raw[i * 4 + 3]]);
+    }
+    words
+}
+
+#[cfg(test)]
+fn encode_ampere_sample(pc_aligned: u64, key: u8, wave: u8, active: bool) -> [u8; 8] {
+    assert_eq!(pc_aligned & 0xf, 0);
+    let x = ((pc_aligned >> 4) & 0x1fff_ffff_ffff)
+        | ((u64::from(key) & 31) << 45)
+        | ((u64::from(wave) & 63) << 50)
+        | if active { 1u64 << 62 } else { 0 };
+    x.to_le_bytes()
+}
+
+#[cfg(test)]
+fn encode_blackwell_sample(pc_aligned: u64, key: u8, wave: u8, active: bool) -> [u8; 9] {
+    assert_eq!(pc_aligned & 0xf, 0);
+    let x = (u64::from(key) & 63)
+        | ((u64::from(wave >> 4) & 3) << 6)
+        | (((pc_aligned >> 4) & 0x1f_ffff_ffff_ffff) << 8);
+    let y = ((wave & 0x0f) << 4) | if active { 8 } else { 0 };
+    let mut out = [0u8; 9];
+    out[..8].copy_from_slice(&x.to_le_bytes());
+    out[8] = y;
+    out
+}
+
+#[test]
+fn pc_stream_hopper_gh100_end_to_end() {
+    let _guard = AUTO_ORD0_LOCK.lock().unwrap();
+    let s1 = encode_ampere_sample(0x1000_0040, 18, 7, true); // reason 1 (selected)
+    let s2 = encode_ampere_sample(0x1000_0080, 9, 12, false); // reason 4 (long_scoreboard)
+    let s3 = encode_ampere_sample(0x1000_00c0, 12, 3, true); // reason 8 (math_pipe)
+    let mut p1_bytes = [0u8; 16];
+    p1_bytes[..8].copy_from_slice(&s1);
+    p1_bytes[8..16].copy_from_slice(&s2);
+    let pkt1 = pack_pc_packet(0, false, &p1_bytes);
+    let pkt2 = pack_pc_packet(5, true, &s3);
+
+    DRIVER.replace(Driver {
+        card_info: true,
+        arch: 0x180,
+        impl_id: 0x0,
+        mode: 1,
+        gpc_mask: 0x7f, // 7 GPCs (GH100)
+        tpc_mask: 0x1ff, // 9 TPCs/GPC
+        max_tpc_val: 9,
+        dma_packets: vec![pkt1, pkt2],
+        ..Default::default()
+    });
+
+    assert_eq!(pc_stream_ffi::rupti_pc_stream_open(0, 0), 0);
+    assert_eq!(pc_stream_ffi::rupti_pc_stream_start(0), 0);
+
+    DRIVER.with_borrow_mut(|d| {
+        assert!(d.calls.contains(&0xb0cc010b), "missing RESERVE_PC_SAMPLER");
+        assert!(
+            d.writes.contains(&(0x4243dc, 1)),
+            "missing Hopper GR PC enable 0x4243dc=1"
+        );
+        assert!(
+            d.writes.iter().any(|&(off, _)| off == 0x24ab38),
+            "missing Hopper PMASYS config 0x24ab38"
+        );
+        assert!(
+            d.writes.iter().any(|&(off, _)| off == 0x24aa20),
+            "missing Hopper PMASYS router 0x24aa20"
+        );
+        assert!(
+            d.writes.iter().any(|&(off, _)| off == 0x180b28),
+            "missing GPC0 PC router 0x180a00"
+        );
+        assert!(
+            d.writes.iter().any(|&(off, _)| off == 0x188b28),
+            "missing GPC1 +0x8000 stride 0x188a00"
+        );
+        assert!(
+            d.writes.iter().any(|&(off, _)| off == 0x181d28),
+            "missing TPC0 PC reg 0x181c00"
+        );
+        for &(off, _) in &d.writes {
+            assert!(
+                !(0x419800..=0x419fff).contains(&off),
+                "unexpected pre-Hopper GR write {off:#x}"
+            );
+            assert!(
+                !(0x244000..=0x244fff).contains(&off),
+                "unexpected pre-Hopper PMA write {off:#x}"
+            );
+            assert!(
+                !(0x24a600..=0x24a6ff).contains(&off),
+                "unexpected legacy PMASYS write {off:#x}"
+            );
+        }
+        d.dma_avail = 64;
+    });
+
+    let mut out = [pc::Sample::default(); 8];
+    let mut count = 0usize;
+    let mut dropped = 0u64;
+    let mut overflow = -1i32;
+    assert_eq!(
+        unsafe {
+            pc_stream_ffi::rupti_pc_stream_drain(
+                0,
+                out.as_mut_ptr(),
+                out.len(),
+                &mut count,
+                &mut dropped,
+                &mut overflow,
+            )
+        },
+        0
+    );
+    assert_eq!((count, dropped, overflow), (3, 1, 0));
+    assert_eq!((out[0].pc, out[0].key, out[0].wave, out[0].active, out[0].reason), (0x1000_0040, 18, 7, true, 1));
+    assert_eq!((out[1].pc, out[1].key, out[1].wave, out[1].active, out[1].reason), (0x1000_0080, 9, 12, false, 4));
+    assert_eq!((out[2].pc, out[2].key, out[2].wave, out[2].active, out[2].reason), (0x1000_00c0, 12, 3, true, 8));
+
+    assert_eq!(pc_stream_ffi::rupti_pc_stream_stop(0), 0);
+    assert_eq!(pc_stream_ffi::rupti_pc_stream_close(0), 0);
+
+    let d = DRIVER.take();
+    assert!(d.calls.contains(&0xb0cc010c), "missing RELEASE_PC_SAMPLER");
+    assert_eq!(
+        d.writes.iter().rev().find(|&&(off, _)| off == 0x4243dc),
+        Some(&(0x4243dc, 0)),
+        "Hopper GR PC disarm must write 0 to 0x4243dc"
+    );
+    assert_eq!(d.closed.len(), d.opened.len());
+}
+
+#[test]
+fn pc_stream_blackwell_gb202_end_to_end() {
+    let _guard = AUTO_ORD0_LOCK.lock().unwrap();
+    // 9-byte Blackwell samples split across two 32-byte packets for the same TPC!
+    let s1 = encode_blackwell_sample(0x2000_0100, 17, 0x2a, true); // reason 1 (selected)
+    let s2 = encode_blackwell_sample(0x2000_0200, 8, 0x15, false); // reason 4 (long_scoreboard)
+    let mut combined = [0u8; 18];
+    combined[..9].copy_from_slice(&s1);
+    combined[9..18].copy_from_slice(&s2);
+    // Split 13 bytes in packet 1 (complete s1 + 4 bytes of s2), 5 bytes in packet 2 (rest of s2).
+    let pkt1 = pack_pc_packet(2, false, &combined[..13]);
+    let pkt2 = pack_pc_packet(2, false, &combined[13..18]);
+
+    DRIVER.replace(Driver {
+        card_info: true,
+        arch: 0x1b0,
+        impl_id: 0x2,
+        mode: 1,
+        gpc_mask: 0x0f,
+        tpc_mask: 0xff,
+        dma_packets: vec![pkt1, pkt2],
+        ..Default::default()
+    });
+
+    assert_eq!(pc_stream_ffi::rupti_pc_stream_open(0, 8 << 20), 0);
+    assert_eq!(pc_stream_ffi::rupti_pc_stream_start(0), 0);
+    DRIVER.with_borrow_mut(|d| d.dma_avail = 64);
+
+    let mut out = [pc::Sample::default(); 8];
+    let mut count = 0usize;
+    let mut dropped = 0u64;
+    let mut overflow = -1i32;
+    assert_eq!(
+        unsafe {
+            pc_stream_ffi::rupti_pc_stream_drain(
+                0,
+                out.as_mut_ptr(),
+                out.len(),
+                &mut count,
+                &mut dropped,
+                &mut overflow,
+            )
+        },
+        0
+    );
+    assert_eq!((count, dropped, overflow), (2, 0, 0));
+    assert_eq!((out[0].pc, out[0].key, out[0].wave, out[0].active, out[0].reason), (0x2000_0100, 17, 0x2a, true, 1));
+    assert_eq!((out[1].pc, out[1].key, out[1].wave, out[1].active, out[1].reason), (0x2000_0200, 8, 0x15, false, 4));
+
+    assert_eq!(pc_stream_ffi::rupti_pc_stream_stop(0), 0);
+    assert_eq!(pc_stream_ffi::rupti_pc_stream_close(0), 0);
+    let d = DRIVER.take();
+    assert_eq!(d.writes.iter().rev().find(|&&(off, _)| off == 0x4243dc), Some(&(0x4243dc, 0)));
+    assert_eq!(d.closed.len(), d.opened.len());
+}
+
+#[test]
+fn pc_stream_blackwell_gb100_end_to_end() {
+    let _guard = AUTO_ORD0_LOCK.lock().unwrap();
+    let s1 = encode_blackwell_sample(0x3000_0400, 11, 0x33, true); // reason 8 (math_pipe)
+    let pkt1 = pack_pc_packet(1, false, &s1);
+
+    DRIVER.replace(Driver {
+        card_info: true,
+        arch: 0x1a0,
+        impl_id: 0x3,
+        mode: 1,
+        gpc_mask: 0x03,
+        tpc_mask: 0x0f,
+        dma_packets: vec![pkt1],
+        ..Default::default()
+    });
+
+    assert_eq!(pc_stream_ffi::rupti_pc_stream_open(0, 0), 0);
+    assert_eq!(pc_stream_ffi::rupti_pc_stream_start(0), 0);
+    DRIVER.with_borrow_mut(|d| {
+        assert!(d.writes.contains(&(0x4243dc, 0x0f)), "GB100 GR PC enable must write 0x0f");
+        d.dma_avail = 32;
+    });
+
+    let mut out = [pc::Sample::default(); 4];
+    let mut count = 0usize;
+    let mut dropped = 0u64;
+    let mut overflow = -1i32;
+    assert_eq!(
+        unsafe {
+            pc_stream_ffi::rupti_pc_stream_drain(
+                0,
+                out.as_mut_ptr(),
+                out.len(),
+                &mut count,
+                &mut dropped,
+                &mut overflow,
+            )
+        },
+        0
+    );
+    assert_eq!((count, dropped, overflow), (1, 0, 0));
+    assert_eq!((out[0].pc, out[0].key, out[0].wave, out[0].active, out[0].reason), (0x3000_0400, 11, 0x33, true, 8));
+
+    assert_eq!(pc_stream_ffi::rupti_pc_stream_close(0), 0);
+    let d = DRIVER.take();
+    assert_eq!(d.writes.iter().rev().find(|&&(off, _)| off == 0x4243dc), Some(&(0x4243dc, 0)));
+    assert_eq!(d.closed.len(), d.opened.len());
+}
+
+#[test]
+fn pc_stream_pagination_overflow_and_errors() {
+    let _guard = AUTO_ORD0_LOCK.lock().unwrap();
+    let mut pkts = Vec::new();
+    for p in 0..3u64 {
+        let mut buf = [0u8; 24];
+        for j in 0..3u64 {
+            let s = encode_ampere_sample(0x4000_0000 + (p * 3 + j + 1) * 0x10, 18, j as u8, true);
+            buf[(j as usize) * 8..(j as usize + 1) * 8].copy_from_slice(&s);
+        }
+        pkts.push(pack_pc_packet(p as u32, false, &buf));
+    }
+
+    // Invalid & unopened errors before open.
+    assert_eq!(pc_stream_ffi::rupti_pc_stream_open(16, 0), -22);
+    assert_eq!(pc_stream_ffi::rupti_pc_stream_start(0), -19);
+    assert_eq!(pc_stream_ffi::rupti_pc_stream_stop(0), -19);
+    assert_eq!(pc_stream_ffi::rupti_pc_stream_close(0), -19);
+
+    DRIVER.replace(Driver {
+        card_info: true,
+        arch: 0x180,
+        impl_id: 0x0,
+        mode: 1,
+        gpc_mask: 1,
+        tpc_mask: 3,
+        dma_packets: pkts,
+        ..Default::default()
+    });
+
+    assert_eq!(pc_stream_ffi::rupti_pc_stream_open(0, 0), 0);
+    assert_eq!(pc_stream_ffi::rupti_pc_stream_open(0, 0), -16);
+    assert_eq!(pc_stream_ffi::rupti_pc_stream_start(0), 0);
+    assert_eq!(pc_stream_ffi::rupti_pc_stream_start(0), -16);
+
+    // Null output pointers rejected with -EINVAL.
+    let mut count = 0usize;
+    let mut dropped = 0u64;
+    let mut overflow = 0i32;
+    assert_eq!(
+        unsafe {
+            pc_stream_ffi::rupti_pc_stream_drain(
+                0,
+                std::ptr::null_mut(),
+                4,
+                &mut count,
+                &mut dropped,
+                &mut overflow,
+            )
+        },
+        -22
+    );
+    assert_eq!(
+        unsafe {
+            pc_stream_ffi::rupti_pc_stream_drain(
+                0,
+                std::ptr::null_mut(),
+                0,
+                std::ptr::null_mut(),
+                &mut dropped,
+                &mut overflow,
+            )
+        },
+        -22
+    );
+
+    // Paginate with max_out = 4: 3 packets * 3 samples = 9 samples total, zero drops!
+    DRIVER.with_borrow_mut(|d| d.dma_avail = 96);
+    let mut page1 = [pc::Sample::default(); 4];
+    assert_eq!(
+        unsafe {
+            pc_stream_ffi::rupti_pc_stream_drain(
+                0,
+                page1.as_mut_ptr(),
+                page1.len(),
+                &mut count,
+                &mut dropped,
+                &mut overflow,
+            )
+        },
+        0
+    );
+    assert_eq!((count, dropped, overflow), (3, 0, 0));
+    assert_eq!(page1[0].pc, 0x4000_0010);
+    assert_eq!(page1[2].pc, 0x4000_0030);
+
+    let mut page2 = [pc::Sample::default(); 8];
+    assert_eq!(
+        unsafe {
+            pc_stream_ffi::rupti_pc_stream_drain(
+                0,
+                page2.as_mut_ptr(),
+                page2.len(),
+                &mut count,
+                &mut dropped,
+                &mut overflow,
+            )
+        },
+        0
+    );
+    assert_eq!((count, dropped, overflow), (6, 0, 0));
+    assert_eq!(page2[0].pc, 0x4000_0040);
+    assert_eq!(page2[5].pc, 0x4000_0090);
+
+    // Overflow notification & recovery.
+    DRIVER.with_borrow_mut(|d| {
+        d.dma_overflow = true;
+        d.dma_avail = 32;
+    });
+    assert_eq!(
+        unsafe {
+            pc_stream_ffi::rupti_pc_stream_drain(
+                0,
+                page2.as_mut_ptr(),
+                page2.len(),
+                &mut count,
+                &mut dropped,
+                &mut overflow,
+            )
+        },
+        0
+    );
+    assert_eq!((count, dropped, overflow), (0, 1, 1));
+
+    // Fork child isolation: child sees -ENODEV on parent's open PC stream.
+    extern "C" {
+        fn fork() -> i32;
+        fn waitpid(pid: i32, status: *mut i32, flags: i32) -> i32;
+        fn _exit(code: i32) -> !;
+    }
+    let child = unsafe { fork() };
+    assert!(child >= 0);
+    if child == 0 {
+        let rc = pc_stream_ffi::rupti_pc_stream_stop(0);
+        unsafe { _exit(i32::from(rc != -19)) };
+    }
+    let mut status = -1;
+    assert_eq!(unsafe { waitpid(child, &mut status, 0) }, child);
+    assert_eq!(status, 0);
+
+    assert_eq!(pc_stream_ffi::rupti_pc_stream_close(0), 0);
+    let d = DRIVER.take();
+    assert_eq!(d.closed.len(), d.opened.len());
 }

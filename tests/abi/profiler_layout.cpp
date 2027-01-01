@@ -1,6 +1,8 @@
 #include <cupti_profiler_target.h>
 #include <cupti_profiler_host.h>
 #include <cupti_pmsampling.h>
+#include <cupti_pcsampling.h>
+#include <cupti_activity.h>
 #include "profiler_params.h"
 static_assert(offsetof(CUpti_Profiler_Initialize_Params, structSize) ==
               offsetof(ProfilerInitialize, structSize));
@@ -341,3 +343,78 @@ static_assert(offsetof(ImageHeader, peak_lts_sps) == 24);
 static_assert(sizeof(CounterSample) == 104);
 static_assert(offsetof(CounterSample, delta) == 16);
 static_assert(offsetof(CounterSample, peak_warps) == 96);
+
+static_assert(sizeof(CUpti_PCSamplingStallReason) == sizeof(PcSamplingStallReason));
+static_assert(offsetof(CUpti_PCSamplingStallReason, pcSamplingStallReasonIndex) ==
+              offsetof(PcSamplingStallReason, pcSamplingStallReasonIndex));
+static_assert(offsetof(CUpti_PCSamplingStallReason, samples) ==
+              offsetof(PcSamplingStallReason, samples));
+static_assert(sizeof(CUpti_PCSamplingPCData) == sizeof(PcSamplingPCData));
+static_assert(offsetof(CUpti_PCSamplingPCData, cubinCrc) == offsetof(PcSamplingPCData, cubinCrc));
+static_assert(offsetof(CUpti_PCSamplingPCData, pcOffset) == offsetof(PcSamplingPCData, pcOffset));
+static_assert(offsetof(CUpti_PCSamplingPCData, functionIndex) ==
+              offsetof(PcSamplingPCData, functionIndex));
+static_assert(offsetof(CUpti_PCSamplingPCData, functionName) ==
+              offsetof(PcSamplingPCData, functionName));
+static_assert(offsetof(CUpti_PCSamplingPCData, stallReasonCount) ==
+              offsetof(PcSamplingPCData, stallReasonCount));
+static_assert(offsetof(CUpti_PCSamplingPCData, stallReason) ==
+              offsetof(PcSamplingPCData, stallReason));
+static_assert(offsetof(CUpti_PCSamplingPCData, correlationId) ==
+              offsetof(PcSamplingPCData, correlationId));
+static_assert(sizeof(CUpti_PCSamplingData) == sizeof(PcSamplingData));
+static_assert(offsetof(CUpti_PCSamplingData, collectNumPcs) ==
+              offsetof(PcSamplingData, collectNumPcs));
+static_assert(offsetof(CUpti_PCSamplingData, totalSamples) ==
+              offsetof(PcSamplingData, totalSamples));
+static_assert(offsetof(CUpti_PCSamplingData, droppedSamples) ==
+              offsetof(PcSamplingData, droppedSamples));
+static_assert(offsetof(CUpti_PCSamplingData, totalNumPcs) == offsetof(PcSamplingData, totalNumPcs));
+static_assert(offsetof(CUpti_PCSamplingData, remainingNumPcs) ==
+              offsetof(PcSamplingData, remainingNumPcs));
+static_assert(offsetof(CUpti_PCSamplingData, rangeId) == offsetof(PcSamplingData, rangeId));
+static_assert(offsetof(CUpti_PCSamplingData, pPcData) == offsetof(PcSamplingData, pPcData));
+static_assert(offsetof(CUpti_PCSamplingData, nonUsrKernelsTotalSamples) ==
+              offsetof(PcSamplingData, nonUsrKernelsTotalSamples));
+static_assert(offsetof(CUpti_PCSamplingData, hardwareBufferFull) ==
+              offsetof(PcSamplingData, hardwareBufferFull));
+static_assert(sizeof(CUpti_PCSamplingConfigurationInfo) == sizeof(PcSamplingConfigInfo));
+static_assert(offsetof(CUpti_PCSamplingConfigurationInfo, attributeType) ==
+              offsetof(PcSamplingConfigInfo, attributeType));
+static_assert(offsetof(CUpti_PCSamplingConfigurationInfo, attributeStatus) ==
+              offsetof(PcSamplingConfigInfo, attributeStatus));
+static_assert(offsetof(CUpti_PCSamplingConfigurationInfo, attributeData) ==
+              offsetof(PcSamplingConfigInfo, data));
+static_assert(sizeof(CUpti_PCSamplingEnableParams) == sizeof(PcSamplingCtxParams));
+static_assert(sizeof(CUpti_PCSamplingDisableParams) == sizeof(PcSamplingCtxParams));
+static_assert(sizeof(CUpti_PCSamplingStartParams) == sizeof(PcSamplingCtxParams));
+static_assert(sizeof(CUpti_PCSamplingStopParams) == sizeof(PcSamplingCtxParams));
+static_assert(sizeof(CUpti_PCSamplingConfigurationInfoParams) == sizeof(PcSamplingConfigParams));
+static_assert(offsetof(CUpti_PCSamplingConfigurationInfoParams, numAttributes) ==
+              offsetof(PcSamplingConfigParams, numAttributes));
+static_assert(offsetof(CUpti_PCSamplingConfigurationInfoParams, pPCSamplingConfigurationInfo) ==
+              offsetof(PcSamplingConfigParams, pPCSamplingConfigurationInfo));
+static_assert(sizeof(CUpti_PCSamplingGetDataParams) == sizeof(PcSamplingGetDataParams));
+static_assert(offsetof(CUpti_PCSamplingGetDataParams, pcSamplingData) ==
+              offsetof(PcSamplingGetDataParams, pcSamplingData));
+static_assert(sizeof(CUpti_PCSamplingGetNumStallReasonsParams) ==
+              sizeof(PcSamplingGetNumStallReasonsParams));
+static_assert(offsetof(CUpti_PCSamplingGetNumStallReasonsParams, numStallReasons) ==
+              offsetof(PcSamplingGetNumStallReasonsParams, numStallReasons));
+static_assert(sizeof(CUpti_PCSamplingGetStallReasonsParams) ==
+              sizeof(PcSamplingGetStallReasonsParams));
+static_assert(offsetof(CUpti_PCSamplingGetStallReasonsParams, numStallReasons) ==
+              offsetof(PcSamplingGetStallReasonsParams, numStallReasons));
+static_assert(offsetof(CUpti_PCSamplingGetStallReasonsParams, stallReasonIndex) ==
+              offsetof(PcSamplingGetStallReasonsParams, stallReasonIndex));
+static_assert(offsetof(CUpti_PCSamplingGetStallReasonsParams, stallReasons) ==
+              offsetof(PcSamplingGetStallReasonsParams, stallReasons));
+static_assert(sizeof(CUpti_GetCubinCrcParams) == sizeof(GetCubinCrcParams));
+static_assert(offsetof(CUpti_GetCubinCrcParams, cubinSize) == offsetof(GetCubinCrcParams, cubinSize));
+static_assert(offsetof(CUpti_GetCubinCrcParams, cubin) == offsetof(GetCubinCrcParams, cubin));
+static_assert(offsetof(CUpti_GetCubinCrcParams, cubinCrc) == offsetof(GetCubinCrcParams, cubinCrc));
+static_assert(sizeof(CUpti_ActivityPCSamplingConfig) == sizeof(ActivityPcSamplingConfig));
+static_assert(offsetof(CUpti_ActivityPCSamplingConfig, samplingPeriod) ==
+              offsetof(ActivityPcSamplingConfig, samplingPeriod));
+static_assert(offsetof(CUpti_ActivityPCSamplingConfig, samplingPeriod2) ==
+              offsetof(ActivityPcSamplingConfig, samplingPeriod2));

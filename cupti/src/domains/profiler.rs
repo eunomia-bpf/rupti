@@ -1591,7 +1591,7 @@ unsafe fn profiler_cleanup_locked() -> c_int {
 }
 
 pub(crate) fn profiler_cleanup() -> c_int {
-    let mut rc = 0;
+    let mut rc = crate::pc_sampling::pc_sampling_cleanup();
     for p in &PROFILERS {
         let status = if p.busy.swap(true, Ordering::AcqRel) {
             12
