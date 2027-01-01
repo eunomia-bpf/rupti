@@ -64,42 +64,50 @@ theorem reset_partials_len (partials : Slice pc.Partial) :
   intro r hr
   exact hr.1
 
-theorem advance_get_spec (get delta buf_size : U64) (hbs : buf_size.val ≤ 536870912) :
+theorem advance_get_spec (get delta buf_size : U64) :
     pc_stream.advance_get get delta buf_size ⦃ r =>
-      (buf_size = 0#u64 → r = get) ∧
+      (buf_size = 0#u64 → r = 0#u64) ∧
       (buf_size ≠ 0#u64 → r.val < buf_size.val ∧
         r.val = (get.val % buf_size.val + delta.val % buf_size.val) % buf_size.val) ⦄ := by
   unfold pc_stream.advance_get
   split
-  · refine (spec_ok get).mpr ⟨fun _ => rfl, fun hh => absurd ‹buf_size = 0#u64› hh⟩
+  · refine (spec_ok 0#u64).mpr ⟨fun _ => rfl, fun hh => absurd ‹buf_size = 0#u64› hh⟩
   · have hb : 0 < buf_size.val := Nat.pos_of_ne_zero (by
       intro hc; apply ‹¬buf_size = 0#u64›
       exact UScalar.eq_of_val_eq (by rw [hc]; rfl))
-    step as ⟨i, hi⟩
-    step as ⟨i1, hi1⟩
-    have h1 : i.val < buf_size.val := by rw [hi]; exact Nat.mod_lt _ hb
-    have h2 : i1.val < buf_size.val := by rw [hi1]; exact Nat.mod_lt _ hb
-    have hbound : i.val + i1.val ≤ U64.max := by
-      rw [U64.max_eq]; omega
-    step as ⟨next, hnext⟩ <;> first | exact hbound | skip
+    step as ⟨g, hg⟩
+    step as ⟨d, hd⟩
+    have h1 : g.val < buf_size.val := by rw [hg]; exact Nat.mod_lt _ hb
+    have h2 : d.val < buf_size.val := by rw [hd]; exact Nat.mod_lt _ hb
+    have hmax_le : ∀ x : U64, x.val ≤ U64.max := fun x => by
+      rw [U64.max_eq]
+      exact U64.le_max x
+    have hge : buf_size.val - g.val ≤ U64.max :=
+      Nat.le_trans (Nat.sub_le _ _) (hmax_le buf_size)
+    step as ⟨i, hi⟩ <;> first | exact hge | skip
     split
-    · step as ⟨r, hr⟩ <;> first | exact (by
-        exact (UScalar.le_equiv buf_size next).mp ‹next ≥ buf_size›) | skip
-      have hge2 : buf_size.val ≤ next.val := (UScalar.le_equiv buf_size next).mp ‹next ≥ buf_size›
-      have hb2 : next.val < 2 * buf_size.val := by omega
-      have hlt2 : next.val - buf_size.val < buf_size.val := by omega
+    · have hdi : buf_size.val - g.val ≤ d.val := by
+        have h := (UScalar.le_equiv i d).mp ‹d ≥ i›; rw [hi] at h; exact h
+      step as ⟨r, hr⟩
       refine ⟨fun hh => absurd hh ‹¬buf_size = 0#u64›, fun _ => ⟨?_, ?_⟩⟩
-      · rw [hr]; exact hlt2
-      · rw [hr, ← hi, ← hi1, ← hnext]
-        have hmod : next.val % buf_size.val = next.val - buf_size.val := by
-          conv_lhs => rw [show next.val = (next.val - buf_size.val) + buf_size.val by omega]
-          rw [Nat.add_mod_right, Nat.mod_eq_of_lt hlt2]
-        rw [hmod]
-    · have hlt : next.val < buf_size.val := Nat.lt_of_not_ge
-        ((UScalar.le_equiv buf_size next).not.mp ‹¬next ≥ buf_size›)
-      refine (spec_ok next).mpr ⟨fun hh => absurd hh ‹¬buf_size = 0#u64›, fun _ => ⟨hlt, ?_⟩⟩
-      rw [← hi, ← hi1, ← hnext]
-      exact (Nat.mod_eq_of_lt hlt).symm
+      · rw [hr]; omega
+      · rw [hr, hi, ← hg, ← hd]
+        have hsum : g.val + d.val = (d.val - (buf_size.val - g.val)) + buf_size.val := by omega
+        rw [hsum, Nat.add_mod_right,
+          Nat.mod_eq_of_lt (by omega : d.val - (buf_size.val - g.val) < buf_size.val)]
+    · have hlt : d.val < buf_size.val - g.val := by
+        have h := (UScalar.le_equiv i d).not.mp ‹¬d ≥ i›
+        rw [hi] at h
+        omega
+      have hsum_bound : g.val + d.val ≤ U64.max := by
+        have hb1 : buf_size.val ≤ U64.max := hmax_le buf_size
+        have hlt' : g.val + d.val < buf_size.val := by omega
+        omega
+      step as ⟨r, hr⟩ <;> first | exact hsum_bound | skip
+      refine ⟨fun hh => absurd hh ‹¬buf_size = 0#u64›, fun _ => ⟨?_, ?_⟩⟩
+      · rw [hr]; omega
+      · rw [hr, ← hg, ← hd]
+        exact (Nat.mod_eq_of_lt (by omega : g.val + d.val < buf_size.val)).symm
 
 /-! ### PcStreamState.empty (full, including topology) -/
 

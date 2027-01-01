@@ -45,6 +45,10 @@ struct PcSlotData {
     pid: i32,
     state: PcStreamState,
     partials: *mut Partial,
+    // Pre-allocated drain snapshot scratch: `pc_stream_drain_ops`
+    // copies `partials` here before decoding so an ack failure can
+    // restore it, without a 32 KiB stack array per drain.
+    saved_partials: *mut Partial,
 }
 
 struct PcSlot {
@@ -257,11 +261,17 @@ pub extern "C" fn rupti_pc_stream_open(ordinal: u32, hw_buffer_bytes: usize) -> 
         if let Some(inherited) = slot.take() {
             // Inherited from parent after fork: detach metadata without
             // touching parent fds, but free the child's own partials
-            // mapping so the 32 KiB anonymous mapping is not leaked.
+            // mappings so the anonymous mappings are not leaked.
             free_partials(inherited.partials);
+            free_partials(inherited.saved_partials);
         }
         let partials = alloc_partials();
         if partials.is_null() {
+            return -12;
+        }
+        let saved_partials = alloc_partials();
+        if saved_partials.is_null() {
+            free_partials(partials);
             return -12;
         }
         let mut opened: Option<PcStreamState> = None;
@@ -275,6 +285,7 @@ pub extern "C" fn rupti_pc_stream_open(ordinal: u32, hw_buffer_bytes: usize) -> 
         });
         if rc != 0 {
             free_partials(partials);
+            free_partials(saved_partials);
             return rc;
         }
         if let Some(state) = opened {
@@ -282,10 +293,12 @@ pub extern "C" fn rupti_pc_stream_open(ordinal: u32, hw_buffer_bytes: usize) -> 
                 pid: cur_pid(),
                 state,
                 partials,
+                saved_partials,
             });
             0
         } else {
             free_partials(partials);
+            free_partials(saved_partials);
             -5
         }
     })
@@ -341,13 +354,15 @@ pub unsafe extern "C" fn rupti_pc_stream_drain(
             },
         };
         let partials = unsafe { core::slice::from_raw_parts_mut(data.partials, PARTIAL_COUNT) };
+        let saved_partials =
+            unsafe { core::slice::from_raw_parts_mut(data.saved_partials, PARTIAL_COUNT) };
         let slice = if max_out == 0 {
             &mut [][..]
         } else {
             unsafe { core::slice::from_raw_parts_mut(out, max_out) }
         };
         let (rc, count, dropped, overflow) =
-            pc_stream_drain_ops(&mut os, &mut data.state, partials, slice);
+            pc_stream_drain_ops(&mut os, &mut data.state, partials, saved_partials, slice);
         if rc == 0 {
             unsafe {
                 *count_out = count;
@@ -395,6 +410,7 @@ pub extern "C" fn rupti_pc_stream_close(ordinal: u32) -> i32 {
         };
         let rc = pc_stream_close_ops(&mut os, &mut data.state);
         free_partials(data.partials);
+        free_partials(data.saved_partials);
         rc
     })
 }

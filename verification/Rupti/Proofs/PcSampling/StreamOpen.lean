@@ -703,8 +703,9 @@ theorem pc_stream_open_ops_open_device_fail {O : Type} (inst : PcStreamOs O) (os
     returns `(-95)` with `None`. -/
 theorem pc_stream_open_ops_variant_none {O : Type} (inst : PcStreamOs O) (os : O)
     (ordinal : U32) (hw_buf_bytes : U64)
-    (hdev : ∀ (o : O) (ord : U32), inst.open_device o ord ⦃ r => r.1.1 = 0#i32 ⦄)
-    (hvar : ∀ (a i : U32), pma.variant a i ⦃ r => r = core.option.Option.None ⦄)
+    (hdev : ∀ (o : O) (ord : U32), inst.open_device o ord ⦃ r =>
+      r.1.1 = 0#i32 ∧ r.1.2.2.2.architecture = 0#u32 ∧
+        r.1.2.2.2.implementation = 0#u32 ⦄)
     (hclose : ∀ (o : O) (st : PcStreamState), pc_stream_close_ops inst o st ⦃ _ => True ⦄) :
     pc_stream_open_ops inst os ordinal hw_buf_bytes ⦃ r =>
       r.1.1 = (-95)#i32 ∧ r.1.2 = core.option.Option.None ⦄ := by
@@ -712,7 +713,9 @@ theorem pc_stream_open_ops_variant_none {O : Type} (inst : PcStreamOs O) (os : O
   apply spec_bind (hdev os ordinal) ?_
   intro y hd
   obtain ⟨⟨rc, root, gpu, top⟩, os1⟩ := y
-  have hrc : rc = 0#i32 := hd
+  have hrc : rc = 0#i32 := hd.1
+  have harch : top.architecture = 0#u32 := hd.2.1
+  have himpl : top.implementation = 0#u32 := hd.2.2
   subst hrc
   show ((let ((rc, root, gpu, top), os1) := ((0#i32, root, gpu, top), os1)
     do
@@ -759,7 +762,10 @@ theorem pc_stream_open_ops_variant_none {O : Type} (inst : PcStreamOs O) (os : O
   simp only [show ((0#i32 : I32) != 0#i32) = false from by decide, ite_false]
   apply spec_bind empty_spec_full ?_
   intro state hs
-  apply spec_bind (hvar top.architecture top.implementation) ?_
+  rw [harch, himpl]
+  apply spec_bind (show pma.variant 0#u32 0#u32 ⦃ r => r = core.option.Option.None ⦄ by
+    unfold pma.variant
+    exact (spec_ok core.option.Option.None).mpr rfl) ?_
   intro o ho
   rw [ho]
   apply spec_bind (hclose os1 { state with root, gpu, topology := top }) ?_
@@ -767,11 +773,10 @@ theorem pc_stream_open_ops_variant_none {O : Type} (inst : PcStreamOs O) (os : O
   exact (spec_ok _).mpr ⟨rfl, rfl⟩
 
 theorem pc_stream_open_ops_success {O : Type} (inst : PcStreamOs O) (os : O)
-    (ordinal : U32) (hw_buf_bytes : U64) (v : pma.Variant)
-    (hdev : ∀ (o : O) (ord : U32), inst.open_device o ord ⦃ r => r.1.1 = 0#i32 ⦄)
-    (hvar : ∀ (a i : U32), pma.variant a i ⦃ r => r = core.option.Option.Some v ⦄)
-    (hbase : ∀ (t : rm_proto.Topology), pma.sm_base_for v 0#u32 0#u32 0#u32 1#u32 t.max_tpc
-      ⦃ r => r ≠ core.option.Option.None ⦄)
+    (ordinal : U32) (hw_buf_bytes : U64)
+    (hdev : ∀ (o : O) (ord : U32), inst.open_device o ord ⦃ r =>
+      r.1.1 = 0#i32 ∧ r.1.2.2.2.architecture = 384#u32 ∧
+        r.1.2.2.2.implementation = 0#u32 ∧ r.1.2.2.2.max_tpc = 1#u32 ⦄)
     (hpage : ∀ (o : O), inst.getpagesize o ⦃ r => r > 0#i32 ⦄)
     (hopen : ∀ (o : O) (prof : profiler_ops.RmIds), inst.pm_open_pc o prof ⦃ r => r.1 = 0#i32 ⦄)
     (halloc : ∀ (o : O) (root : profiler_ops.RmIds) (d : U32) (m : U32) (s : U64) (o1 : U64) (f : U32),
@@ -786,12 +791,15 @@ theorem pc_stream_open_ops_success {O : Type} (inst : PcStreamOs O) (os : O)
       r.1.1 = 0#i32 ∧ ∃ st, r.1.2 = core.option.Option.Some st ∧ st.channel.isSome ∧
         4096 ≤ st.buf_size.val ∧ st.buf_size.val ≤ 536870912 ∧
         st.buf_size.val % 32 = 0 ∧ st.streaming = false ∧ st.get = 0#u64 ∧
-        st.variant = core.option.Option.Some v ⦄ := by
+        st.variant = core.option.Option.Some pma.Variant.Hopper ⦄ := by
   unfold pc_stream_open_ops
   apply spec_bind (hdev os ordinal) ?_
   intro y hd
   obtain ⟨⟨rc, root, gpu, top⟩, os1⟩ := y
-  have hrc : rc = 0#i32 := hd
+  have hrc : rc = 0#i32 := hd.1
+  have harch : top.architecture = 384#u32 := hd.2.1
+  have himpl : top.implementation = 0#u32 := hd.2.2.1
+  have hmax : top.max_tpc = 1#u32 := hd.2.2.2
   subst hrc
   show ((let ((rc, root, gpu, top), os1) := ((0#i32, root, gpu, top), os1)
     do
@@ -837,14 +845,20 @@ theorem pc_stream_open_ops_success {O : Type} (inst : PcStreamOs O) (os : O)
       r.1.1 = 0#i32 ∧ ∃ st, r.1.2 = core.option.Option.Some st ∧ st.channel.isSome ∧
         4096 ≤ st.buf_size.val ∧ st.buf_size.val ≤ 536870912 ∧
         st.buf_size.val % 32 = 0 ∧ st.streaming = false ∧ st.get = 0#u64 ∧
-        st.variant = core.option.Option.Some v ⦄
+        st.variant = core.option.Option.Some pma.Variant.Hopper ⦄
   simp only [show ((0#i32 : I32) != 0#i32) = false from by decide, ite_false]
   apply spec_bind empty_spec_full ?_
   intro state hs
-  apply spec_bind (hvar top.architecture top.implementation) ?_
+  rw [harch, himpl]
+  apply spec_bind (show pma.variant 384#u32 0#u32 ⦃ r => r = core.option.Option.Some pma.Variant.Hopper ⦄ by
+    unfold pma.variant
+    exact (spec_ok (core.option.Option.Some pma.Variant.Hopper)).mpr rfl) ?_
   intro o ho
-  rw [ho]
-  apply spec_bind (hbase top) ?_
+  simp only [ho]
+  rw [hmax]
+  apply spec_bind (show pma.sm_base_for pma.Variant.Hopper 0#u32 0#u32 0#u32 1#u32 1#u32
+      ⦃ r => r ≠ core.option.Option.None ⦄ by
+    unfold pma.sm_base_for pma.bank_capacity; step*) ?_
   intro o1 hb
   have hb1 : core.option.Option.is_none o1 ⦃ r => r = false ⦄ := by
     cases o1 with
@@ -853,8 +867,8 @@ theorem pc_stream_open_ops_success {O : Type} (inst : PcStreamOs O) (os : O)
   apply spec_bind hb1 ?_
   intro b hb1
   simp only [hb1, ite_false]
-  apply spec_bind (open_setup_channel_success inst os1 { state with root, gpu, variant := core.option.Option.Some v, topology := top }
-    v hw_buf_bytes (by exact hs.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1) (by exact hs.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1) hpage hopen halloc hstart hcred hmap) ?_
+  apply spec_bind (open_setup_channel_success inst os1 { state with root, gpu, variant := core.option.Option.Some pma.Variant.Hopper, topology := top }
+    pma.Variant.Hopper hw_buf_bytes (by exact hs.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1) (by exact hs.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1) hpage hopen halloc hstart hcred hmap) ?_
   intro y1 hsc
   obtain ⟨crc, os2, state1⟩ := y1
   have hcrc : crc = 0#i32 := hsc.1
@@ -867,7 +881,7 @@ theorem pc_stream_open_ops_success {O : Type} (inst : PcStreamOs O) (os : O)
       r.1.1 = 0#i32 ∧ ∃ st, r.1.2 = core.option.Option.Some st ∧ st.channel.isSome ∧
         4096 ≤ st.buf_size.val ∧ st.buf_size.val ≤ 536870912 ∧
         st.buf_size.val % 32 = 0 ∧ st.streaming = false ∧ st.get = 0#u64 ∧
-        st.variant = core.option.Option.Some v ⦄
+        st.variant = core.option.Option.Some pma.Variant.Hopper ⦄
   simp only [show (crc != 0#i32) = false from by rw [hcrc]; decide, ite_false]
   exact (spec_ok _).mpr ⟨rfl, state1, rfl, hsc.2.1, hsc.2.2.1, hsc.2.2.2.1, hsc.2.2.2.2.1, hsc.2.2.2.2.2.1, hsc.2.2.2.2.2.2.1, hsc.2.2.2.2.2.2.2⟩
 

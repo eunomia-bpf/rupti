@@ -855,17 +855,17 @@ is a separate follow-up.
 
 The [verification results](../docs/verification.md) cover 675/675 core
 functions (945/945 including 270 loop definitions and bodies), with
-3,258 theorems across 31,659 audited declarations.
-Control-flow checks span 2,968 MIR bodies and 39,379 blocks in 48/48
-Rust files, with 1,295 `Requires` claims in 1,295 theorems.
-The [source budget](../tests/budget.sh) counts 38,297 production
-SLOC. The verified core accounts for 11,718 (30.60%) and the native
-TCB for 26,579 (69.40%). The latter includes 113 atomic adapter SLOC
-and 26,466 FFI/C SLOC (2,827 FFI, 23,422 CUPTI and 217 headers).
+3,265 theorems across 31,659 audited declarations.
+Control-flow checks span 2,968 MIR bodies and 39,410 blocks in 48/48
+Rust files, with 981 `Requires` claims in 981 theorems.
+The [source budget](../tests/budget.sh) counts 38,324 production
+SLOC. The verified core accounts for 11,725 (30.59%) and the native
+TCB for 26,599 (69.41%). The latter includes 113 atomic adapter SLOC
+and 26,486 FFI/C SLOC (2,840 FFI, 23,429 CUPTI and 217 headers).
 The C ABI exports 62 functions, including all 48 baseline symbols.
 Each CUPTI profile exports 87. Both x86-64 profiles use 66 bytes of
 `PT_TLS` and 26,624 bytes of `.data`.
-Rust FFI and CUPTI contain 2,133 `unsafe` blocks and zero `transmute` uses.
+Rust FFI and CUPTI contain 2,134 `unsafe` blocks and zero `transmute` uses.
 Maximum cyclomatic complexity across production Rust is 20. In the core, `stream_start_slot_ops`
 scores 14, `start_attempt_ops` scores 18 and `discard_stream_backlog_ops` scores 12.
 

@@ -22,6 +22,8 @@ static int g_close_calls;
 static int g_next_open_rc;
 static int g_next_overflow;
 static uint64_t g_next_dropped;
+static int g_full_rounds;
+static uint64_t g_full_idx;
 static rupti_pc g_feed[MAX_FEED];
 static size_t g_feed_len;
 static size_t g_feed_pos;
@@ -34,6 +36,8 @@ void pc_mock_reset(void) {
     g_next_open_rc = 0;
     g_next_overflow = 0;
     g_next_dropped = 0;
+    g_full_rounds = 0;
+    g_full_idx = 0;
     g_feed_len = g_feed_pos = 0;
 }
 
@@ -42,6 +46,10 @@ void pc_mock_set_overflow(int ov, uint64_t dropped) {
     g_next_overflow = ov;
     g_next_dropped = dropped;
 }
+// Make the next `n` backend drains return a full `max_out` batch of
+// distinct synthetic PCs, so the session drain hits the round cap and
+// sets hw_pending exactly as a saturated hardware ring would.
+void pc_mock_set_full_rounds(int n) { g_full_rounds = n; }
 
 void pc_mock_push(uint64_t pc, uint8_t key, uint8_t wave, uint8_t active, uint8_t reason) {
     assert(g_feed_len < MAX_FEED);
@@ -87,6 +95,16 @@ int rupti_pc_stream_drain(uint32_t ordinal, rupti_pc *out, size_t max_out, size_
     if (ordinal >= 16 || !count_out || !dropped_out || !overflow_out || (max_out && !out))
         return -EINVAL;
     if (!g_open[ordinal]) return -ENODEV;
+    if (g_full_rounds > 0) {
+        --g_full_rounds;
+        for (size_t i = 0; i < max_out; ++i)
+            out[i] = (rupti_pc){.pc = 0x10000ULL + (g_full_idx++), .key = 18,
+                                .wave = 1, .active = 1, .reason = 1};
+        *count_out = max_out;
+        *dropped_out = 0;
+        *overflow_out = 0;
+        return 0;
+    }
     if (g_next_overflow) {
         g_next_overflow = 0;
         *count_out = 0;
@@ -130,12 +148,14 @@ int rupti_pc_stream_close(uint32_t ordinal) {
 typedef void (*mock_reset_fn)(void);
 typedef void (*mock_set_open_rc_fn)(int);
 typedef void (*mock_set_overflow_fn)(int, uint64_t);
+typedef void (*mock_set_full_rounds_fn)(int);
 typedef void (*mock_push_fn)(uint64_t, uint8_t, uint8_t, uint8_t, uint8_t);
 typedef void (*mock_stats_fn)(int *, int *, int *, int *, size_t *);
 
 static mock_reset_fn mock_reset;
 static mock_set_open_rc_fn mock_set_open_rc;
 static mock_set_overflow_fn mock_set_overflow;
+static mock_set_full_rounds_fn mock_set_full_rounds;
 static mock_push_fn mock_push;
 static mock_stats_fn mock_stats;
 
@@ -152,9 +172,11 @@ static void load_mock(void) {
     mock_reset = (mock_reset_fn)dlsym(h, "pc_mock_reset");
     mock_set_open_rc = (mock_set_open_rc_fn)dlsym(h, "pc_mock_set_open_rc");
     mock_set_overflow = (mock_set_overflow_fn)dlsym(h, "pc_mock_set_overflow");
+    mock_set_full_rounds = (mock_set_full_rounds_fn)dlsym(h, "pc_mock_set_full_rounds");
     mock_push = (mock_push_fn)dlsym(h, "pc_mock_push");
     mock_stats = (mock_stats_fn)dlsym(h, "pc_mock_stats");
-    assert(mock_reset && mock_set_open_rc && mock_set_overflow && mock_push && mock_stats);
+    assert(mock_reset && mock_set_open_rc && mock_set_overflow && mock_set_full_rounds &&
+           mock_push && mock_stats);
 }
 
 static void test_stall_reasons(void) {
@@ -297,26 +319,27 @@ static void test_continuous_pagination_and_disable_drain(void) {
     };
     PcSamplingGetDataParams gdp = {sizeof gdp, NULL, ctx, &data};
 
-    // Page 1: 2 of 3 unique PCs emitted, but totalNumPcs is the
-    // session total (3) and remaining = 1.
+    // Page 1: 2 of 3 unique PCs emitted. totalNumPcs counts only the
+    // records populated by THIS call (2 <= collectNumPcs), and
+    // remaining = 1. Iterating 0..totalNumPcs must stay inside pPcData.
     assert(cuptiPCSamplingGetData(&gdp) == 0);
     assert(data.totalSamples == 6);
-    assert(data.totalNumPcs == 3);
+    assert(data.totalNumPcs == 2);
     assert(data.remainingNumPcs == 1);
     assert(data.hardwareBufferFull == 0);
 
     uint64_t seen_pcs[3] = {0};
     uint32_t seen_totals[3] = {0};
-    for (size_t i = 0; i < data.collectNumPcs; ++i) {
+    for (size_t i = 0; i < data.totalNumPcs; ++i) {
         seen_pcs[i] = page_pcs[i].pcOffset;
         assert(page_pcs[i].functionName && strcmp(page_pcs[i].functionName, "<gpu_pc>") == 0);
         for (size_t s = 0; s < page_pcs[i].stallReasonCount; ++s)
             seen_totals[i] += page_stalls[i][s].samples;
     }
 
-    // Page 2: remaining 1 PC, total stays 3, remaining = 0.
+    // Page 2: remaining 1 PC emitted by this call, remaining = 0.
     assert(cuptiPCSamplingGetData(&gdp) == 0);
-    assert(data.totalNumPcs == 3);
+    assert(data.totalNumPcs == 1);
     assert(data.remainingNumPcs == 0);
     seen_pcs[2] = page_pcs[0].pcOffset;
     for (size_t s = 0; s < page_pcs[0].stallReasonCount; ++s)
@@ -346,6 +369,17 @@ static void test_continuous_pagination_and_disable_drain(void) {
     mock_push(0x5000, 12, 1, 1, 8);
     assert(cuptiPCSamplingGetData(&gdp) == 0);
     assert(data.hardwareBufferFull == 0 && data.totalNumPcs == 1 && page_pcs[0].pcOffset == 0x5000);
+
+    // Re-pagination after a full reset: 3 new distinct PCs paginate
+    // 2 + 1 exactly, with no duplicate or skipped PC.
+    mock_push(0x7000, 18, 1, 1, 1);
+    mock_push(0x7001, 18, 1, 1, 1);
+    mock_push(0x7002, 18, 1, 1, 1);
+    assert(cuptiPCSamplingGetData(&gdp) == 0);
+    assert(data.totalNumPcs == 2 && data.remainingNumPcs == 1);
+    assert(page_pcs[0].pcOffset != page_pcs[1].pcOffset);
+    assert(cuptiPCSamplingGetData(&gdp) == 0);
+    assert(data.totalNumPcs == 1 && data.remainingNumPcs == 0);
 
     // Final samples drained into SAMPLING_DATA_BUFFER on Disable.
     mock_push(0x6000, 18, 1, 1, 1);
@@ -578,9 +612,51 @@ static void test_cubin_crc_legacy_and_finalize(void) {
     assert(cuptiPCSamplingEnable(&bad_sz) == 1);
 }
 
+static void test_hw_pending_tail(void) {
+    mock_reset();
+    void *ctx = (void *)0x88880;
+    PcSamplingCtxParams cp = {sizeof cp, NULL, ctx};
+    assert(cuptiPCSamplingEnable(&cp) == 0);
+
+    // 16 full hardware batches: the session drain hits the round cap,
+    // sets hw_pending, and buckets at most PC_BUCKET_CAP unique PCs.
+    mock_set_full_rounds(16);
+    const size_t cap = 4096;
+    PcSamplingStallReason *sr = malloc(sizeof *sr * cap);
+    PcSamplingPCData *pcs = malloc(sizeof *pcs * cap);
+    assert(sr && pcs);
+    for (size_t i = 0; i < cap; ++i) {
+        memset(&pcs[i], 0, sizeof pcs[i]);
+        pcs[i].size = sizeof pcs[i];
+        pcs[i].stallReason = &sr[i * 12];
+    }
+    PcSamplingData data = {.size = sizeof data, .collectNumPcs = cap, .pPcData = pcs};
+    PcSamplingGetDataParams gdp = {sizeof gdp, NULL, ctx, &data};
+
+    // All bucketed PCs emitted, but hw_pending must surface as
+    // remainingNumPcs >= 1 so a while(remaining > 0) client re-enters.
+    assert(cuptiPCSamplingGetData(&gdp) == 0);
+    assert(data.totalNumPcs > 0 && data.totalNumPcs <= cap);
+    assert(data.remainingNumPcs >= 1);
+    uint64_t seen[4096];
+    for (size_t i = 0; i < data.totalNumPcs; ++i) {
+        seen[i] = pcs[i].pcOffset;
+        assert(pcs[i].pcOffset >= 0x10000ULL);
+    }
+    // Next GetData drains cleanly (ring now empty) and emits nothing
+    // new: no duplicated PC from the previous page.
+    assert(cuptiPCSamplingGetData(&gdp) == 0);
+    assert(data.totalNumPcs == 0 && data.remainingNumPcs == 0);
+    (void)seen;
+    free(sr);
+    free(pcs);
+    assert(cuptiPCSamplingDisable(&cp) == 0);
+}
+
 int main(void) {
     load_mock();
     test_stall_reasons();
+    test_hw_pending_tail();
     test_continuous_pagination_and_disable_drain();
     test_enable_failure_no_poison_and_null_ctx();
     test_set_config_atomic_rollback();

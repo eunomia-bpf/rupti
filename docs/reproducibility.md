@@ -94,12 +94,12 @@ can vary with the linker, sysroot and build directory.
 
 | Check | Result on x86-64 Linux |
 | --- | --- |
-| Byte-identical extraction and proof audit | 3,258 theorems across 31,659 audited declarations |
+| Byte-identical extraction and proof audit | 3,265 theorems across 31,659 audited declarations |
 | Executable value semantics | 675/675 functions and 270/270 loop definitions and bodies (945/945 total) |
-| Control flow | 2,968 distinct MIR bodies and 39,379 blocks from 48/48 Rust files, 1,295 `Requires` claims in 1,295 theorems |
-| Production code | 38,297 SLOC, including 11,718 verified core (30.60%) and 26,579 native TCB (69.40%) |
-| Native code | 26,466 FFI/C SLOC (2,827 FFI, 23,422 CUPTI, 217 headers) and 113 atomic adapter SLOC |
-| Rust FFI and CUPTI | 2,133 `unsafe` blocks, zero `transmute` uses, maximum cyclomatic complexity 20 |
+| Control flow | 2,968 distinct MIR bodies and 39,410 blocks from 48/48 Rust files, 981 `Requires` claims in 981 theorems |
+| Production code | 38,324 SLOC, including 11,725 verified core (30.59%) and 26,599 native TCB (69.41%) |
+| Native code | 26,486 FFI/C SLOC (2,840 FFI, 23,429 CUPTI, 217 headers) and 113 atomic adapter SLOC |
+| Rust FFI and CUPTI | 2,134 `unsafe` blocks, zero `transmute` uses, maximum cyclomatic complexity 20 |
 | Production Rust cyclomatic complexity | Maximum 20, including 10 for `metric_value`, 14 for `stream_start_slot_ops`, 18 for `start_attempt_ops` and 12 for `discard_stream_backlog_ops` |
 | Rust tests | 57 `cargo test --workspace` tests. All 6 PM tests also pass in release mode. |
 | Partial-provider teardown | 6/6 per CUDA profile, with zero unchecked stops |
@@ -108,7 +108,7 @@ can vary with the linker, sysroot and build directory.
 | CUPTI discovery | 38 bases, 58 spellings and 41 formulas. The longest name uses 63 bytes before the NUL. |
 | ELF checks | Only `libc.so.6` needed, maximum `GLIBC_2.34`, zero forbidden imports. Both CUPTI profiles use 66 bytes of TLS. Each has 26,624 bytes of `.data` on x86-64 and 26,600 on AArch64. |
 
-The 52 collector tests also passed under Miri with eight integer-to-pointer
+The 53 collector tests also passed under Miri with eight integer-to-pointer
 cast warnings in the profiler tests.
 
 For per-module memory, sample `VmHWM` in `/proc/<pid>/status` for each

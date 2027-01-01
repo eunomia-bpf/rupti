@@ -143,11 +143,12 @@ theorem drain_span_packets_loop_body_spec {O : Type} (inst : pc_stream.PcStreamO
       | .done (y : U64 × Slice pc.Partial × Slice pc.Sample × Usize × U64 × Usize) =>
           y.1.val ≤ span_bytes.val ∧ y.2.2.2.1.val ≤ out.length ∧
           y.2.1.length = partials.length ∧ y.2.2.1.length = out.length ∧
-          y.1.val % 32 = 0
+          y.1.val % 32 = 0 ∧ y.1 = off
       | .cont (y : Slice pc.Partial × Slice pc.Sample × Usize × U64 × Usize × U64 × Array pc.Sample 4#usize) =>
           y.1.length = partials.length ∧ y.2.1.length = out.length ∧
           y.2.2.1.val ≤ out.length ∧ y.2.2.2.2.2.1.val ≤ span_bytes.val ∧
-          y.2.2.2.2.1.val < budget.val ∧ y.2.2.2.2.2.1.val % 32 = 0 ⦄ := by
+          y.2.2.2.2.1.val < budget.val ∧ y.2.2.2.2.2.1.val % 32 = 0 ∧
+          y.2.2.2.2.2.1.val = off.val + 32 ⦄ := by
   unfold pc_stream.drain_span_packets_loop.body
   by_cases hoff' : off.val ≤ span_bytes.val
   · have hoff'' : off ≤ span_bytes := (UScalar.le_equiv _ _).mpr (by simpa using hoff')
@@ -198,11 +199,12 @@ theorem drain_span_packets_loop_body_spec {O : Type} (inst : pc_stream.PcStreamO
               | .done (y : U64 × Slice pc.Partial × Slice pc.Sample × Usize × U64 × Usize) =>
                   y.1.val ≤ span_bytes.val ∧ y.2.2.2.1.val ≤ out.length ∧
                   y.2.1.length = partials.length ∧ y.2.2.1.length = out.length ∧
-                  y.1.val % 32 = 0
+                  y.1.val % 32 = 0 ∧ y.1 = off
               | .cont (y : Slice pc.Partial × Slice pc.Sample × Usize × U64 × Usize × U64 × Array pc.Sample 4#usize) =>
                   y.1.length = partials.length ∧ y.2.1.length = out.length ∧
                   y.2.2.1.val ≤ out.length ∧ y.2.2.2.2.2.1.val ≤ span_bytes.val ∧
-                  y.2.2.2.2.1.val < budget.val ∧ y.2.2.2.2.2.1.val % 32 = 0 ⦄
+                  y.2.2.2.2.1.val < budget.val ∧ y.2.2.2.2.2.1.val % 32 = 0 ∧
+                  y.2.2.2.2.2.1.val = off.val + 32 ⦄
             by_cases hd : hdr.dropped = true
             · rw [ite_eq_left hd]
               rw [show (CoreModels.core.num.U64.saturating_add dropped 1#u64) = ok (UScalar.saturating_add dropped 1#u64) from rfl]
@@ -214,10 +216,11 @@ theorem drain_span_packets_loop_body_spec {O : Type} (inst : pc_stream.PcStreamO
               · rintro ⟨partials2, out2, emitted2, dropped2, tmp2⟩ ⟨h1, h2, h3⟩
                 step as ⟨off1, hoff1⟩ <;> first | exact hmx | skip
                 step as ⟨budget1, hbud1⟩
-                refine ⟨h1, h2, h3, ?_, ?_, ?_⟩
+                refine ⟨h1, h2, h3, ?_, ?_, ?_, ?_⟩
                 · rw [hoff1]; omega
                 · rw [hbud1]; omega
                 · rw [hoff1]; omega
+                · rw [hoff1]
             · rw [ite_eq_right hd]
               rw [bind_ok]
               refine spec_bind (Pₘ := fun r => r.1.length = partials.length ∧ r.2.1.length = out.length ∧ r.2.2.1.val ≤ out.length) ?_ ?_
@@ -227,33 +230,34 @@ theorem drain_span_packets_loop_body_spec {O : Type} (inst : pc_stream.PcStreamO
               · rintro ⟨partials2, out2, emitted2, dropped2, tmp2⟩ ⟨h1, h2, h3⟩
                 step as ⟨off1, hoff1⟩ <;> first | exact hmx | skip
                 step as ⟨budget1, hbud1⟩
-                refine ⟨h1, h2, h3, ?_, ?_, ?_⟩
+                refine ⟨h1, h2, h3, ?_, ?_, ?_, ?_⟩
                 · rw [hoff1]; omega
                 · rw [hbud1]; omega
                 · rw [hoff1]; omega
+                · rw [hoff1]
         · have hcap' : ¬ (i1 ≤ out.len) := fun hh => hcap (by
             have := (UScalar.le_equiv _ _).mp hh; rw [hi1] at this; simpa using this)
           simp only [hcap', ite_false]
-          exact (spec_ok (ControlFlow.done (off, partials, out, emitted, dropped, budget))).mpr
-            ⟨hoff', hem, rfl, rfl, hoff32⟩
+          refine (spec_ok (ControlFlow.done (off, partials, out, emitted, dropped, budget))).mpr ?_
+          exact ⟨hoff', hem, rfl, rfl, hoff32, rfl⟩
       · have hbud' : ¬ (budget > 0#usize) := fun hh => hbud (by
           have hv : (0#usize : Usize).val = 0 := rfl
           have h2 : budget.val > 0 := hh
           omega)
         rw [ite_eq_right hbud']
-        exact (spec_ok (ControlFlow.done (off, partials, out, emitted, dropped, budget))).mpr
-          ⟨hoff', hem, rfl, rfl, hoff32⟩
+        refine (spec_ok (ControlFlow.done (off, partials, out, emitted, dropped, budget))).mpr ?_
+        exact ⟨hoff', hem, rfl, rfl, hoff32, rfl⟩
     · have hrem' : ¬ (i ≥ 32#u64) := fun hh => hrem (by
         have h2 : i.val ≥ 32 := hh
         omega)
       simp only [hrem', ite_false]
       exact (spec_ok (ControlFlow.done (off, partials, out, emitted, dropped, budget))).mpr
-        ⟨hoff', hem, rfl, rfl, hoff32⟩
+        ⟨hoff', hem, rfl, rfl, hoff32, rfl⟩
   · have hoff'' : ¬ (off ≤ span_bytes) := fun hh => hoff' (by
       have := (UScalar.le_equiv _ _).mp hh; simpa using this)
     simp only [hoff'', ite_false]
     exact (spec_ok (ControlFlow.done (off, partials, out, emitted, dropped, budget))).mpr
-      ⟨hoff, hem, rfl, rfl, hoff32⟩
+      ⟨hoff, hem, rfl, rfl, hoff32, rfl⟩
 
 theorem drain_span_packets_loop_spec {O : Type} (inst : pc_stream.PcStreamOs O)
     (os : O) (base : Usize) (start : U64) (span_bytes : U64) (bw : Bool)
@@ -284,7 +288,7 @@ theorem drain_span_packets_loop_spec {O : Type} (inst : pc_stream.PcStreamOs O)
     cases r with
     | done y =>
       dsimp only at hr ⊢
-      obtain ⟨h_off, h_em, h_ps, h_out, h_32⟩ := hr
+      obtain ⟨h_off, h_em, h_ps, h_out, h_32, h_eq⟩ := hr
       refine ⟨?_, ?_, ?_, h_32, h_off⟩
       · rw [h_ps]; exact h4
       · rw [h_out]; exact h5
@@ -292,7 +296,10 @@ theorem drain_span_packets_loop_spec {O : Type} (inst : pc_stream.PcStreamOs O)
         rw [← h5']; exact h_em
     | cont y =>
       dsimp only at hr ⊢
-      refine ⟨⟨hr.2.2.2.1, hr.2.2.2.2.2, by rw [hr.2.1]; exact hr.2.2.1, by rw [hr.1, h4], by rw [hr.2.1, h5], by rw [hr.2.1]; exact h6, h7⟩, hr.2.2.2.2.1⟩
+      obtain ⟨h1, h2, h3, h4', h5', h6', h7'⟩ := hr
+      refine ⟨⟨h4', h6', by rw [h2]; exact h3, by rw [h1, h4], by rw [h2, h5], by rw [h2]; exact h6, h7⟩, ?_⟩
+      have hdec : y.2.2.2.2.2.1.val > of.val := by omega
+      omega
   · exact ⟨hoff, hoff32, hem, rfl, rfl, hcapmax, hso⟩
 
 theorem sample_default_spec : pc.Sample.Insts.CoreDefaultDefault.default ⦃ _ => True ⦄ := by

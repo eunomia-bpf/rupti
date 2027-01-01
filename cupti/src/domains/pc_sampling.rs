@@ -583,10 +583,16 @@ unsafe fn fill_sampling_data(s: &mut SessionState, out: *mut PcSamplingData) -> 
         return 8;
     }
     let (emit, _planned_remaining) = pc::pc_drain_plan(s.unique_pcs, s.drain_cursor, collect_cap);
-    // CUPTI pagination semantics: `total_num_pcs` is the session total
-    // of unique PCs collected so far (not just this page), and
-    // `remaining_num_pcs` is what follows this page.
+    // CUPTI pagination semantics: `total_num_pcs` is the number of PC
+    // records populated in `p_pc_data` by THIS call (`emitted`, never
+    // more than `collect_cap`), and `remaining_num_pcs` is what follows
+    // this page. Clients loop over `0..total_num_pcs`, so reporting a
+    // session total here would make them read past `p_pc_data`.
     let total_unique = s.unique_pcs;
+    // Capture before any reset: if the hardware ring still holds an
+    // unread batch, the caller must see a non-zero `remaining` and
+    // call `GetData` again after the buckets are cleared.
+    let more_hw = s.hw_pending;
     let mut emitted = 0usize;
     let mut seen = 0usize;
     if !s.buckets.is_null() && emit > 0 {
@@ -609,17 +615,29 @@ unsafe fn fill_sampling_data(s: &mut SessionState, out: *mut PcSamplingData) -> 
     }
     s.drain_cursor = s.drain_cursor.saturating_add(emitted);
     let remaining = total_unique.saturating_sub(s.drain_cursor);
+    // All bucketed PCs emitted but the hardware ring may still hold
+    // unread samples: report a synthetic remaining of 1 so a client
+    // looping on `remaining_num_pcs > 0` drains the tail instead of
+    // silently losing it.
+    let reported_remaining = if remaining == 0 && more_hw {
+        1
+    } else {
+        remaining
+    };
     unsafe {
         addr_of_mut!((*out).total_samples).write(s.total_samples);
         addr_of_mut!((*out).dropped_samples).write(s.dropped_samples);
-        addr_of_mut!((*out).total_num_pcs).write(total_unique);
-        addr_of_mut!((*out).remaining_num_pcs).write(remaining);
+        addr_of_mut!((*out).total_num_pcs).write(emitted);
+        addr_of_mut!((*out).remaining_num_pcs).write(reported_remaining);
         addr_of_mut!((*out).range_id).write(s.range_id);
         addr_of_mut!((*out).non_usr_kernels_total_samples).write(0);
         addr_of_mut!((*out).hardware_buffer_full).write(0);
     }
     if remaining == 0 {
         unsafe { reset_buckets(s) };
+        // `reset_buckets` clears `hw_pending`; restore it so the
+        // next `GetData` (cursor back at 0) drains the next batch.
+        s.hw_pending = more_hw;
     }
     0
 }
@@ -766,7 +784,10 @@ unsafe fn teardown_slot_locked(slot: &PcSessionSlot, flush_user_buf: bool) -> c_
         }
         if s.stream_open {
             if flush_user_buf && !s.data_buf.is_null() {
-                if s.drain_cursor == 0 || s.hw_pending {
+                // Never drain into an open-addressed hash table while
+                // pagination is mid-flight: new inserts would shift
+                // bucket positions and skip/duplicate PCs.
+                if s.drain_cursor == 0 {
                     let _ = unsafe { drain_hw_into_buckets(s) };
                 }
                 let _ = unsafe { fill_sampling_data(s, s.data_buf) };
@@ -992,8 +1013,10 @@ unsafe fn commit_set_config(s: &mut SessionState, cand: SetConfigCandidates) -> 
     if let Some(mask) = cand.stall_mask {
         s.stall_mask = mask;
         s.stall_selected_count = (mask.count_ones() as usize).min(PC_STALL_REASON_COUNT);
-        // Changing the stall mask invalidates previously collected counts.
-        unsafe { reset_collection(s) };
+        // Changing the stall mask invalidates previously collected
+        // counts; clear the totals together with the buckets so
+        // they stay coherent with the cleared table.
+        unsafe { reset_buckets(s) };
     }
     if let Some(buf) = cand.data_buf {
         s.data_buf = buf;
@@ -1195,7 +1218,11 @@ unsafe extern "C" fn rs_pc_get_data(p: *mut PcSamplingGetDataParams) -> c_int {
             if res == 0 && !s.start_stop {
                 res = unsafe { ensure_continuous_started(s) };
             }
-            if res == 0 && (s.drain_cursor == 0 || s.hw_pending) {
+            // Only drain when pagination is not mid-flight: draining
+            // into an open-addressed hash table while `drain_cursor
+            // > 0` shifts bucket positions, silently skipping new PCs
+            // below the cursor and re-emitting ones already emitted.
+            if res == 0 && s.drain_cursor == 0 {
                 res = unsafe { drain_hw_into_buckets(s) };
             }
             if res == 0 {

@@ -3,6 +3,7 @@
 module
 public import Aeneas
 public import CoreModels
+public import Rupti.Extraction.TypesExternal
 @[expose] public section
 open CoreModels Aeneas
 open Aeneas.Std hiding namespace core alloc

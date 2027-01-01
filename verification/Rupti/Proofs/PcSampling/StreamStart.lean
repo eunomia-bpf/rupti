@@ -18,10 +18,16 @@ theorem start_ops_drain_pm_update_err {O : Type} (inst : PcStreamOs O) (os : O)
     (st : PcStreamState) (partials : Slice pc.Partial) (ch : U32) (err : I32)
     (hst : st.streaming = false) (hc : st.channel = .Some ch) (herr : err ≠ 0#i32)
     (hbs : st.buf_size ≠ 0#u64) (hbsz : st.buf_size.val ≤ 536870912)
-    (hpm : ∀ (o : O) (prof : profiler_ops.RmIds) (c : rm_proto.Cursor),
-      inst.pm_update o prof c ⦃ r => r.1 = 0#i32 ∧ r.2.2.available ≠ 0#u64 ⦄)
-    (hpm2 : ∀ (o : O) (prof : profiler_ops.RmIds) (c : rm_proto.Cursor),
-      inst.pm_update o prof c ⦃ r => r.1 = err ⦄)
+    (hpm : ∀ (o : O) (prof : profiler_ops.RmIds),
+      inst.pm_update o prof
+        { consumed := 0#u64, update := 1#u8, wait := 1#u8, available := 0#u64,
+          request := 1#u8, put := 0#u64, channel := ch, overflow := 0#u8 }
+        ⦃ r => r.1 = 0#i32 ∧ r.2.2.available ≠ 0#u64 ⦄)
+    (hpm2 : ∀ (o : O) (prof : profiler_ops.RmIds) (a1 : U64),
+      inst.pm_update o prof
+        { consumed := a1, update := 0#u8, wait := 0#u8, available := 0#u64,
+          request := 0#u8, put := 0#u64, channel := ch, overflow := 0#u8 }
+        ⦃ r => r.1 = err ⦄)
     (hprog : ∀ (o : O) (prof : profiler_ops.RmIds) (b : pma.ChipProfile) (t : rm_proto.Topology),
       inst.pc_program o prof b t ⦃ r => r.1 = err ⦄) :
     pc_stream_start_ops inst os st partials ⦃ r =>
@@ -32,7 +38,10 @@ theorem start_ops_drain_pm_update_err {O : Type} (inst : PcStreamOs O) (os : O)
   intro prof hp
   apply spec_bind cursor_empty_spec ?_
   intro cursor hcur
-  apply spec_bind (hpm os prof { cursor with update := 1#u8, wait := 1#u8, request := 1#u8, channel := ch }) ?_
+  have hceq : cursor = rm_proto.Cursor.mk 0#u64 0#u8 0#u8 0#u64 0#u8 0#u64 0#u32 0#u8 := by
+    cases cursor <;> simp_all
+  rw [hceq]
+  apply spec_bind (hpm os prof) ?_
   intro y hrc
   obtain ⟨rc, os1, cursor1⟩ := y
   have hrc1 : rc = 0#i32 := hrc.1
@@ -48,8 +57,8 @@ theorem start_ops_drain_pm_update_err {O : Type} (inst : PcStreamOs O) (os : O)
           let avail1 ← avail - i
           if (avail1 != 0#u64) = true then do
             let (rc1, os2, _) ← inst.pm_update os1 prof
-              { consumed := avail1, update := cursor.update, wait := cursor.wait, available := cursor.available,
-                request := cursor.request, put := cursor.put, channel := ch, overflow := cursor.overflow }
+              { consumed := avail1, update := 0#u8, wait := 0#u8, available := 0#u64,
+                request := 0#u8, put := 0#u64, channel := ch, overflow := 0#u8 }
             if (rc1 != 0#i32) = true then ok (rc1, os2, st, partials)
             else do
               let i1 ← advance_get st.get avail1 st.buf_size
@@ -130,9 +139,7 @@ theorem start_ops_drain_pm_update_err {O : Type} (inst : PcStreamOs O) (os : O)
     exact (spec_ok _).mpr ⟨hrc1p, rfl, hpl⟩
   · have hne' : (avail1 != 0#u64) = true := bne_iff_ne.mpr hne
     simp only [hne', ite_true]
-    apply spec_bind (hpm2 os1 prof
-      { consumed := avail1, update := cursor.update, wait := cursor.wait, available := cursor.available,
-        request := cursor.request, put := cursor.put, channel := ch, overflow := cursor.overflow }) ?_
+    apply spec_bind (hpm2 os1 prof avail1) ?_
     intro y1 hrc1d
     obtain ⟨rc1, os2, _⟩ := y1
     have hrc1d' : rc1 = err := hrc1d
@@ -162,12 +169,18 @@ theorem start_ops_drain_pm_update_err {O : Type} (inst : PcStreamOs O) (os : O)
 theorem start_ops_drain_success {O : Type} (inst : PcStreamOs O) (os : O)
     (st : PcStreamState) (partials : Slice pc.Partial) (ch : U32)
     (hst : st.streaming = false) (hc : st.channel = .Some ch)
-    (hbs : st.buf_size ≠ 0#u64) (hbsz : st.buf_size.val ≤ 536870912)
+    (hbs : st.buf_size ≠ 0#u64)
     (hget : st.get.val < st.buf_size.val)
-    (hpm : ∀ (o : O) (prof : profiler_ops.RmIds) (c : rm_proto.Cursor),
-      inst.pm_update o prof c ⦃ r => r.1 = 0#i32 ∧ r.2.2.available ≠ 0#u64 ⦄)
-    (hpm2 : ∀ (o : O) (prof : profiler_ops.RmIds) (c : rm_proto.Cursor),
-      inst.pm_update o prof c ⦃ r => r.1 = 0#i32 ⦄)
+    (hpm : ∀ (o : O) (prof : profiler_ops.RmIds),
+      inst.pm_update o prof
+        { consumed := 0#u64, update := 1#u8, wait := 1#u8, available := 0#u64,
+          request := 1#u8, put := 0#u64, channel := ch, overflow := 0#u8 }
+        ⦃ r => r.1 = 0#i32 ∧ r.2.2.available ≠ 0#u64 ⦄)
+    (hpm2 : ∀ (o : O) (prof : profiler_ops.RmIds) (a1 : U64),
+      inst.pm_update o prof
+        { consumed := a1, update := 0#u8, wait := 0#u8, available := 0#u64,
+          request := 0#u8, put := 0#u64, channel := ch, overflow := 0#u8 }
+        ⦃ r => r.1 = 0#i32 ⦄)
     (hprog : ∀ (o : O) (prof : profiler_ops.RmIds) (b : pma.ChipProfile) (t : rm_proto.Topology),
       inst.pc_program o prof b t ⦃ r => r.1 = 0#i32 ⦄) :
     pc_stream_start_ops inst os st partials ⦃ r =>
@@ -179,7 +192,10 @@ theorem start_ops_drain_success {O : Type} (inst : PcStreamOs O) (os : O)
   intro prof hp
   apply spec_bind cursor_empty_spec ?_
   intro cursor hcur
-  apply spec_bind (hpm os prof { cursor with update := 1#u8, wait := 1#u8, request := 1#u8, channel := ch }) ?_
+  have hceq : cursor = rm_proto.Cursor.mk 0#u64 0#u8 0#u8 0#u64 0#u8 0#u64 0#u32 0#u8 := by
+    cases cursor <;> simp_all
+  rw [hceq]
+  apply spec_bind (hpm os prof) ?_
   intro y hrc
   obtain ⟨rc, os1, cursor1⟩ := y
   have hrc1 : rc = 0#i32 := hrc.1
@@ -195,8 +211,8 @@ theorem start_ops_drain_success {O : Type} (inst : PcStreamOs O) (os : O)
           let avail1 ← avail - i
           if (avail1 != 0#u64) = true then do
             let (rc1, os2, _) ← inst.pm_update os1 prof
-              { consumed := avail1, update := cursor.update, wait := cursor.wait, available := cursor.available,
-                request := cursor.request, put := cursor.put, channel := ch, overflow := cursor.overflow }
+              { consumed := avail1, update := 0#u8, wait := 0#u8, available := 0#u64,
+                request := 0#u8, put := 0#u64, channel := ch, overflow := 0#u8 }
             if (rc1 != 0#i32) = true then ok (rc1, os2, st, partials)
             else do
               let i1 ← advance_get st.get avail1 st.buf_size
@@ -278,9 +294,7 @@ theorem start_ops_drain_success {O : Type} (inst : PcStreamOs O) (os : O)
     exact (spec_ok _).mpr ⟨rfl, rfl, rfl, hget, hpl⟩
   · have hne' : (avail1 != 0#u64) = true := bne_iff_ne.mpr hne
     simp only [hne', ite_true]
-    apply spec_bind (hpm2 os1 prof
-      { consumed := avail1, update := cursor.update, wait := cursor.wait, available := cursor.available,
-        request := cursor.request, put := cursor.put, channel := ch, overflow := cursor.overflow }) ?_
+    apply spec_bind (hpm2 os1 prof avail1) ?_
     intro y1 hrc1d
     obtain ⟨rc1, os2, _⟩ := y1
     have hrc1d' : rc1 = 0#i32 := hrc1d
@@ -305,7 +319,7 @@ theorem start_ops_drain_success {O : Type} (inst : PcStreamOs O) (os : O)
         r.1 = 0#i32 ∧ r.2.2.1.streaming = true ∧ r.2.2.1.overflow_seen = false ∧
           r.2.2.1.get.val < st.buf_size.val ∧ r.2.2.2.val.length = partials.val.length ⦄
     simp only [hne2', reduceCtorEq, ite_false]
-    apply spec_bind (advance_get_spec st.get avail1 st.buf_size hbsz) ?_
+    apply spec_bind (advance_get_spec st.get avail1 st.buf_size) ?_
     intro i1 hi1
     apply spec_bind (reset_partials_len partials) ?_
     intro partials1 hpl

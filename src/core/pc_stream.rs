@@ -327,6 +327,7 @@ pub fn pc_stream_drain_ops<O: PcStreamOs>(
     os: &mut O,
     state: &mut PcStreamState,
     partials: &mut [Partial],
+    saved_partials: &mut [Partial],
     out: &mut [Sample],
 ) -> (i32, usize, u64, bool) {
     let Some(ch) = state.channel else {
@@ -382,26 +383,23 @@ pub fn pc_stream_drain_ops<O: PcStreamOs>(
     };
     os.acquire_fence();
     let bw = pc::pc_is_blackwell(v);
-    // Snapshot the partials before decoding so an ack failure can
-    // restore the exact pre-drain state: `state.get` is only advanced
-    // after a successful ack, so the same bytes decode again and
-    // half-consumed partial samples must not be double-fed. TPC
-    // indices are bounded by 2047, so a fixed 2048-entry stack array
-    // covers every entry `packet` can mutate; no heap allocation.
-    let saved_partials: [Partial; 2048] = {
-        let mut saved = [Partial { bits: 0, used: 0 }; 2048];
-        let n = if partials.len() < 2048 {
-            partials.len()
-        } else {
-            2048
-        };
-        let mut i = 0usize;
-        while i < n {
-            saved[i] = partials[i];
-            i += 1;
-        }
-        saved
+    // Snapshot the partials into the caller's pre-allocated scratch
+    // slice before decoding so an ack failure can restore the exact
+    // pre-drain state: `state.get` is only advanced after a successful
+    // ack, so the same bytes decode again and half-consumed partial
+    // samples must not be double-fed. The scratch lives in
+    // `PcSlotData` (FFI) rather than a 32 KiB stack array.
+    debug_assert_eq!(saved_partials.len(), partials.len());
+    let n = if partials.len() < saved_partials.len() {
+        partials.len()
+    } else {
+        saved_partials.len()
     };
+    let mut i = 0usize;
+    while i < n {
+        saved_partials[i] = partials[i];
+        i += 1;
+    }
     let mut emitted = 0usize;
     let mut dropped = 0u64;
     let mut budget = PC_DRAIN_MAX_PACKETS;
@@ -441,18 +439,20 @@ pub fn pc_stream_drain_ops<O: PcStreamOs>(
         let arc = os.pm_update(profiler, &mut ack);
         if arc != 0 {
             // Roll back partials so the unacknowledged bytes decode
-            // identically on retry; `state.get` was never advanced.
-            let n = if partials.len() < 2048 {
+            // identically on retry; `state.get` was never advanced, so
+            // report zero emitted/dropped rather than stale counts for
+            // bytes that will be decoded again.
+            let n = if partials.len() < saved_partials.len() {
                 partials.len()
             } else {
-                2048
+                saved_partials.len()
             };
             let mut i = 0usize;
             while i < n {
                 partials[i] = saved_partials[i];
                 i += 1;
             }
-            return (arc, emitted, dropped, false);
+            return (arc, 0, 0, false);
         }
         state.get = advance_get(state.get, consumed, state.buf_size);
     }
@@ -460,16 +460,19 @@ pub fn pc_stream_drain_ops<O: PcStreamOs>(
 }
 
 /// Advance a ring cursor by `delta` bytes modulo `buf_size` without
-/// overflowing: both operands are reduced first and `buf_size` is at
-/// most `PC_HW_BUF_MAX` (512 MiB), so the sum cannot overflow `u64`.
-fn advance_get(get: u64, delta: u64, buf_size: u64) -> u64 {
+/// overflowing: both operands are reduced first, then the conditional
+/// subtract keeps the result in range for every `u64` input (no bound
+/// on `buf_size` is needed).
+fn advance_get(_get: u64, delta: u64, buf_size: u64) -> u64 {
     if buf_size == 0 {
-        return get;
+        return 0;
     }
-    let next = (get % buf_size) + (delta % buf_size);
-    if next >= buf_size {
-        next - buf_size
+    let get = _get;
+    let g = get % buf_size;
+    let d = delta % buf_size;
+    if d >= buf_size - g {
+        d - (buf_size - g)
     } else {
-        next
+        g + d
     }
 }
