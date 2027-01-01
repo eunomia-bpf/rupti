@@ -14,7 +14,7 @@ The build checks **3,259 theorems** across **31,717 audited declarations**.
   (**945/945** including 270 generated loop definitions and bodies). All 17
   modules under `src/core/` and the native atomic adapter forbid unsafe code.
 - **Control-flow dominance** covers **2,968 distinct MIR bodies** and
-  **39,410 blocks** across
+  **39,413 blocks** across
   **48/48 production Rust files** under `src/` and `cupti/src/`, including all
   **8 files** in `src/ffi/`. [RuntimeOrder.lean](../verification/Rupti/RuntimeOrder.lean)
   and its [imported modules](../verification/Rupti/Proofs/RuntimeOrder) contain **1,297** kernel-checked `Requires` claims in **1,295** theorems.
@@ -1012,13 +1012,13 @@ Blank and comment-only lines are excluded.
 | Verified safe Rust modules (`src/core/`) | 11,725 |
 | Native atomic adapter (`src/ffi/atomic.rs`) | 113 |
 | Thin C ABI/OS/ioctl boundary & build script (`src/ffi/`, `src/lib.rs`, `build.rs`) | 2,840 |
-| CUPTI layer, wrapper inputs and build script (`cupti/`) | 23,429 |
+| CUPTI layer, wrapper inputs and build script (`cupti/`) | 23,431 |
 | Public headers | 217 |
-| Total | 38,324 |
+| Total | 38,326 |
 
 The verified core accounts for **30.59%** of production SLOC. The native
-TCB accounts for **26,599 SLOC (69.41%)**, including the 113-line atomic
-adapter and 26,486 SLOC at the FFI/C boundary. The ratio of verified core
+TCB accounts for **26,601 SLOC (69.41%)**, including the 113-line atomic
+adapter and 26,488 SLOC at the FFI/C boundary. The ratio of verified core
 to FFI/C is 0.443. Rust FFI and CUPTI contain
 **2,134** `unsafe` blocks, zero `transmute` uses and a maximum cyclomatic
 complexity of 20. Counting the core as well gives the same maximum.
@@ -1037,7 +1037,7 @@ Bounding that shutdown wait remains a follow-up outside these proofs.
 Both x86-64 CUPTI profiles have **66 bytes** of
 `PT_TLS` and **26,624 bytes** of `.data`.
 
-All 57 `cargo test --workspace` test results pass (53 rupti + 4 rupti-cupti, one filtered out).
+All 57 `cargo test --workspace` test results pass (53 rupti + 4 rupti-cupti, one filtered subprocess run).
 The native suites pass 391/391 C ABI and DMA negative cases and 246/246
 negative cases per CUPTI profile. Six additional cases per profile cover
 the partial provider, including retries and replacement. The profiler
