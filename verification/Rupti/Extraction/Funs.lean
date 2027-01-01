@@ -21432,47 +21432,60 @@ def pc.pc_build_stall_mask
   else pc.pc_build_stall_mask_loop indices 0#u32 0#usize
 
 /-- [rupti::pc::pc_dma_buffer_bytes]:
-    Source: 'src/core/pc.rs', lines 228:0-258:1
+    Source: 'src/core/pc.rs', lines 233:0-278:1
     Visibility: public -/
 def pc.pc_dma_buffer_bytes
   (requested : Std.U64) (page : Std.U64) (gb100 : Bool) : RustM Std.U64 := do
-  let align ←
-    if page >= 4096#u64
-    then
-      do
-      let i ← 1#u64 <<< 20#i32
-      if page <= i
-      then ok page
+  if page = 0#u64
+  then ok pc.PC_HW_BUF_MIN
+  else
+    let align ←
+      if page >= 4096#u64
+      then
+        do
+        let i ← 1#u64 <<< 20#i32
+        if page <= i
+        then ok page
+        else ok 4096#u64
       else ok 4096#u64
-    else ok 4096#u64
-  let raw ←
-    if requested = 0#u64
-    then if gb100
-         then pc.PC_HW_BUF_GB100_DEFAULT
-         else pc.PC_HW_BUF_DEFAULT
-    else
-      if requested < align
-      then ok align
+    let raw ←
+      if requested = 0#u64
+      then if gb100
+           then pc.PC_HW_BUF_GB100_DEFAULT
+           else pc.PC_HW_BUF_DEFAULT
+      else
+        if requested < align
+        then ok align
+        else
+          do
+          let i ← pc.PC_HW_BUF_MAX
+          if requested > i
+          then ok i
+          else ok requested
+    let rem ← raw % align
+    let page_rounded ←
+      if rem = 0#u64
+      then ok raw
       else
         do
-        let i ← pc.PC_HW_BUF_MAX
-        if requested > i
-        then ok i
-        else ok requested
-  let rem ← raw % align
-  if rem = 0#u64
-  then ok raw
-  else
-    let bump ← align - rem
-    let i ← pc.PC_HW_BUF_MAX
-    let i1 ← i - bump
-    if raw > i1
-    then let i2 ← i % align
-         i - i2
-    else raw + bump
+        let i ← align - rem
+        let i1 ← pc.PC_HW_BUF_MAX
+        let i2 ← i1 - i
+        if raw > i2
+        then let i3 ← i1 % align
+             i1 - i3
+        else raw + i
+    let i ← page_rounded % 32#u64
+    let aligned ← page_rounded - i
+    if aligned < pc.PC_HW_BUF_MIN
+    then ok pc.PC_HW_BUF_MIN
+    else let i1 ← pc.PC_HW_BUF_MAX
+         if aligned > i1
+         then ok i1
+         else ok aligned
 
 /-- [rupti::pc::pc_validate_attr_set]:
-    Source: 'src/core/pc.rs', lines 261:0-322:1
+    Source: 'src/core/pc.rs', lines 281:0-342:1
     Visibility: public -/
 def pc.pc_validate_attr_set
   (attr : Std.U32) (val : Std.U64) (ptr_nonnull : Bool) : RustM Std.I32 := do
@@ -21502,7 +21515,7 @@ def pc.pc_validate_attr_set
     else ok 1#i32
   | 4#uscalar =>
     if val >= pc.PC_HW_BUF_MIN
-    then let i ← pc.PC_SCRATCH_MAX
+    then let i ← pc.PC_HW_BUF_MAX
          if val <= i
          then ok 0#i32
          else ok 1#i32
@@ -21533,7 +21546,7 @@ def pc.pc_validate_attr_set
   | _ => ok 1#i32
 
 /-- [rupti::pc::pc_validate_attr_get]:
-    Source: 'src/core/pc.rs', lines 325:0-331:1
+    Source: 'src/core/pc.rs', lines 345:0-351:1
     Visibility: public -/
 def pc.pc_validate_attr_get (attr : Std.U32) : RustM Std.I32 := do
   match attr with
@@ -21549,7 +21562,7 @@ def pc.pc_validate_attr_get (attr : Std.U32) : RustM Std.I32 := do
   | _ => ok 1#i32
 
 /-- [rupti::pc::pc_lifecycle_op]:
-    Source: 'src/core/pc.rs', lines 335:0-374:1
+    Source: 'src/core/pc.rs', lines 355:0-394:1
     Visibility: public -/
 def pc.pc_lifecycle_op
   (op : Std.U32) (enabled : Bool) (start_stop : Bool) (running : Bool) :
@@ -21598,7 +21611,7 @@ def pc.pc_lifecycle_op
   | _ => ok 1#i32
 
 /-- [rupti::pc::pc_activity_period_exp]:
-    Source: 'src/core/pc.rs', lines 377:0-397:1
+    Source: 'src/core/pc.rs', lines 397:0-417:1
     Visibility: public -/
 def pc.pc_activity_period_exp
   (size : Std.U32) (period : Std.U32) (period2 : Std.U32) :
@@ -21623,7 +21636,7 @@ def pc.pc_activity_period_exp
       | _ => ok core.option.Option.None
 
 /-- [rupti::pc::pc_drain_plan]:
-    Source: 'src/core/pc.rs', lines 400:0-408:1
+    Source: 'src/core/pc.rs', lines 420:0-428:1
     Visibility: public -/
 def pc.pc_drain_plan
   (total : Std.Usize) (cursor : Std.Usize) (collect_cap : Std.Usize) :
@@ -21637,7 +21650,7 @@ def pc.pc_drain_plan
   ok (emit, i)
 
 /-- [rupti::pc::pc_disarm_gr_offset]:
-    Source: 'src/core/pc.rs', lines 411:0-419:1
+    Source: 'src/core/pc.rs', lines 431:0-439:1
     Visibility: public -/
 def pc.pc_disarm_gr_offset (v : pma.Variant) : RustM Std.U32 := do
   match v with
@@ -21654,7 +21667,7 @@ def pc.pc_disarm_gr_offset (v : pma.Variant) : RustM Std.U32 := do
   | pma.Variant.Gb20b => ok 4342748#u32
 
 /-- [rupti::pc::pc_is_blackwell]:
-    Source: 'src/core/pc.rs', lines 422:0-427:1
+    Source: 'src/core/pc.rs', lines 442:0-447:1
     Visibility: public -/
 def pc.pc_is_blackwell (v : pma.Variant) : RustM Bool := do
   match v with
@@ -21671,7 +21684,7 @@ def pc.pc_is_blackwell (v : pma.Variant) : RustM Bool := do
   | pma.Variant.Gb20b => ok true
 
 /-- [rupti::pc::pc_status_from_errno]:
-    Source: 'src/core/pc.rs', lines 430:0-446:1
+    Source: 'src/core/pc.rs', lines 450:0-466:1
     Visibility: public -/
 def pc.pc_status_from_errno (rc : Std.I32) : RustM Std.I32 := do
   if rc = 0#i32
@@ -21696,14 +21709,14 @@ def pc.pc_status_from_errno (rc : Std.I32) : RustM Std.I32 := do
                  else ok 9#i32
 
 /-- [rupti::pc::{impl core::clone::Clone for rupti::pc::PcBucket}::clone]:
-    Source: 'src/core/pc.rs', lines 449:9-449:14
+    Source: 'src/core/pc.rs', lines 469:9-469:14
     Visibility: public -/
 def pc.PcBucket.Insts.CoreCloneClone.clone
   (self : pc.PcBucket) : RustM pc.PcBucket := do
   ok self
 
 /-- Trait implementation: [rupti::pc::{impl core::clone::Clone for rupti::pc::PcBucket}]
-    Source: 'src/core/pc.rs', lines 449:9-449:14 -/
+    Source: 'src/core/pc.rs', lines 469:9-469:14 -/
 @[reducible]
 impl_def pc.PcBucket.Insts.CoreCloneClone : core.clone.Clone pc.PcBucket := {
   clone := pc.PcBucket.Insts.CoreCloneClone.clone
@@ -21712,14 +21725,14 @@ impl_def pc.PcBucket.Insts.CoreCloneClone : core.clone.Clone pc.PcBucket := {
 }
 
 /-- Trait implementation: [rupti::pc::{impl core::marker::Copy for rupti::pc::PcBucket}]
-    Source: 'src/core/pc.rs', lines 449:16-449:20 -/
+    Source: 'src/core/pc.rs', lines 469:16-469:20 -/
 @[reducible]
 def pc.PcBucket.Insts.CoreMarkerCopy : core.marker.Copy pc.PcBucket := {
   cloneCloneInst := pc.PcBucket.Insts.CoreCloneClone
 }
 
 /-- [rupti::pc::{impl core::default::Default for rupti::pc::PcBucket}::default]:
-    Source: 'src/core/pc.rs', lines 449:22-449:29
+    Source: 'src/core/pc.rs', lines 469:22-469:29
     Visibility: public -/
 def pc.PcBucket.Insts.CoreDefaultDefault.default : RustM pc.PcBucket := do
   let i ← core.U64.Insts.CoreDefaultDefault.default
@@ -21730,7 +21743,7 @@ def pc.PcBucket.Insts.CoreDefaultDefault.default : RustM pc.PcBucket := do
   ok { pc := i, cubin_crc := i, func_idx := i1, total := i1, stalls := a }
 
 /-- Trait implementation: [rupti::pc::{impl core::default::Default for rupti::pc::PcBucket}]
-    Source: 'src/core/pc.rs', lines 449:22-449:29 -/
+    Source: 'src/core/pc.rs', lines 469:22-469:29 -/
 @[reducible]
 def pc.PcBucket.Insts.CoreDefaultDefault : core.default.Default pc.PcBucket
   := {
@@ -21738,7 +21751,7 @@ def pc.PcBucket.Insts.CoreDefaultDefault : core.default.Default pc.PcBucket
 }
 
 /-- [rupti::pc::pc_bucket_slot]:
-    Source: 'src/core/pc.rs', lines 458:0-464:1
+    Source: 'src/core/pc.rs', lines 478:0-484:1
     Visibility: public -/
 def pc.pc_bucket_slot
   (pc1 : Std.U64) (step : Std.Usize) (cap : Std.Usize) : RustM Std.Usize := do
@@ -21752,8 +21765,23 @@ def pc.pc_bucket_slot
     let i3 ← core.num.Usize.wrapping_add h step
     i3 % cap
 
+/-- [rupti::pc::PC_RECORD_FILTERED]
+    Source: 'src/core/pc.rs', lines 490:0-490:37
+    Visibility: public -/
+@[global_simps, irreducible] def pc.PC_RECORD_FILTERED : Std.U8 := 0#u8
+
+/-- [rupti::pc::PC_RECORD_STORED]
+    Source: 'src/core/pc.rs', lines 491:0-491:35
+    Visibility: public -/
+@[global_simps, irreducible] def pc.PC_RECORD_STORED : Std.U8 := 1#u8
+
+/-- [rupti::pc::PC_RECORD_DROPPED]
+    Source: 'src/core/pc.rs', lines 492:0-492:36
+    Visibility: public -/
+@[global_simps, irreducible] def pc.PC_RECORD_DROPPED : Std.U8 := 2#u8
+
 /-- [rupti::pc::pc_bucket_record]: loop body 0:
-    Source: 'src/core/pc.rs', lines 485:4-510:1
+    Source: 'src/core/pc.rs', lines 516:4-541:1
     Visibility: public -/
 @[rust_loop_body]
 def pc.pc_bucket_record_loop.body
@@ -21765,7 +21793,7 @@ def pc.pc_bucket_record_loop.body
   then
     let idx ← pc.pc_bucket_slot pc1 step cap
     if idx >= cap
-    then ok (done (0#u8, buckets))
+    then ok (done (pc.PC_RECORD_DROPPED, buckets))
     else
       let pb ← Slice.index_usize buckets idx
       if pb.pc = pc1
@@ -21779,7 +21807,7 @@ def pc.pc_bucket_record_loop.body
         let (pb3, index_mut_back1) ← Slice.index_mut_usize buckets1 idx
         let a ← Array.update pb3.stalls ridx i2
         let buckets2 := index_mut_back1 { pb3 with stalls := a }
-        ok (done (1#u8, buckets2))
+        ok (done (pc.PC_RECORD_STORED, buckets2))
       else
         if pb.pc = 0#u64
         then
@@ -21797,13 +21825,13 @@ def pc.pc_bucket_record_loop.body
           let (pb1, index_mut_back) ← Slice.index_mut_usize buckets1 idx
           let a1 ← Array.update pb1.stalls ridx 1#u32
           let buckets2 := index_mut_back { pb1 with stalls := a1 }
-          ok (done (2#u8, buckets2))
+          ok (done (pc.PC_RECORD_STORED, buckets2))
         else let step1 ← step + 1#usize
              ok (cont step1)
-  else ok (done (0#u8, buckets))
+  else ok (done (pc.PC_RECORD_DROPPED, buckets))
 
 /-- [rupti::pc::pc_bucket_record]: loop 0:
-    Source: 'src/core/pc.rs', lines 485:4-510:1
+    Source: 'src/core/pc.rs', lines 516:4-541:1
     Visibility: public -/
 @[rust_loop]
 def pc.pc_bucket_record_loop
@@ -21817,7 +21845,7 @@ def pc.pc_bucket_record_loop
     step
 
 /-- [rupti::pc::pc_bucket_record]:
-    Source: 'src/core/pc.rs', lines 469:0-510:1
+    Source: 'src/core/pc.rs', lines 500:0-541:1
     Visibility: public -/
 def pc.pc_bucket_record
   (buckets : Slice pc.PcBucket) (pc1 : Std.U64) (reason : Std.U8)
@@ -21827,27 +21855,27 @@ def pc.pc_bucket_record
   let i ← lift (UScalar.cast .U32 reason)
   let bit ← pc.pc_stall_mask_bit i
   if pc1 = 0#u64
-  then ok (0#u8, buckets)
+  then ok (pc.PC_RECORD_FILTERED, buckets)
   else
     if bit = 0#u32
-    then ok (0#u8, buckets)
+    then ok (pc.PC_RECORD_FILTERED, buckets)
     else
       let i1 ← lift (stall_mask &&& bit)
       if i1 = 0#u32
-      then ok (0#u8, buckets)
+      then ok (pc.PC_RECORD_FILTERED, buckets)
       else
         let b ← core.slice.Slice.is_empty buckets
         if b
-        then ok (0#u8, buckets)
+        then ok (pc.PC_RECORD_FILTERED, buckets)
         else
           let i2 ← lift (UScalar.cast .Usize reason)
           let ridx ← core.num.Usize.wrapping_sub i2 1#usize
           let cap ← core.slice.Slice.len buckets
           if ridx >= pc.PC_STALL_REASON_COUNT
-          then ok (0#u8, buckets)
+          then ok (pc.PC_RECORD_FILTERED, buckets)
           else
             if cap = 0#usize
-            then ok (0#u8, buckets)
+            then ok (pc.PC_RECORD_FILTERED, buckets)
             else
               let limit ←
                 if cap < pc.PC_PROBE_LIMIT
@@ -21856,7 +21884,7 @@ def pc.pc_bucket_record
               pc.pc_bucket_record_loop buckets pc1 ridx cap limit 0#usize
 
 /-- [rupti::pc::pc_cubin_crc]: loop body 0:
-    Source: 'src/core/pc.rs', lines 517:4-521:5
+    Source: 'src/core/pc.rs', lines 548:4-552:5
     Visibility: public -/
 @[rust_loop_body]
 def pc.pc_cubin_crc_loop.body
@@ -21875,7 +21903,7 @@ def pc.pc_cubin_crc_loop.body
   else ok (done h)
 
 /-- [rupti::pc::pc_cubin_crc]: loop 0:
-    Source: 'src/core/pc.rs', lines 517:4-521:5
+    Source: 'src/core/pc.rs', lines 548:4-552:5
     Visibility: public -/
 @[rust_loop]
 def pc.pc_cubin_crc_loop
@@ -21885,7 +21913,7 @@ def pc.pc_cubin_crc_loop
     (h, i)
 
 /-- [rupti::pc::pc_cubin_crc]:
-    Source: 'src/core/pc.rs', lines 514:0-523:1
+    Source: 'src/core/pc.rs', lines 545:0-554:1
     Visibility: public -/
 @[reducible]
 def pc.pc_cubin_crc (bytes : Slice Std.U8) : RustM Std.U64 := do
@@ -22312,8 +22340,22 @@ def pc_stream.reset_partials
   (partials : Slice pc.Partial) : RustM (Slice pc.Partial) := do
   pc_stream.reset_partials_loop partials 0#usize
 
+/-- [rupti::pc_stream::advance_get]:
+    Source: 'src/core/pc_stream.rs', lines 465:0-475:1 -/
+def pc_stream.advance_get
+  (get : Std.U64) (delta : Std.U64) (buf_size : Std.U64) : RustM Std.U64 := do
+  if buf_size = 0#u64
+  then ok get
+  else
+    let i ← get % buf_size
+    let i1 ← delta % buf_size
+    let next ← i + i1
+    if next >= buf_size
+    then next - buf_size
+    else ok next
+
 /-- [rupti::pc_stream::pc_stream_start_ops]:
-    Source: 'src/core/pc_stream.rs', lines 219:0-271:1
+    Source: 'src/core/pc_stream.rs', lines 219:0-269:1
     Visibility: public -/
 def pc_stream.pc_stream_start_ops
   {O : Type _} (PcStreamOsInst : pc_stream.PcStreamOs O) (os : O)
@@ -22346,37 +22388,42 @@ def pc_stream.pc_stream_start_ops
               if cursor1.available > state.buf_size
               then ok state.buf_size
               else ok cursor1.available
-            let (rc1, os2, _) ←
-              PcStreamOsInst.pm_update os1 profiler
-                { cursor with consumed := avail, channel := ch }
-            if rc1 != 0#i32
-            then ok (rc1, os2, state, partials)
-            else
-              let (os3, i) ←
-                if state.buf_size != 0#u64
-                then
-                  do
-                  let base ← state.get % state.buf_size
-                  let next ← core.num.U64.wrapping_add base avail
-                  let i1 ←
-                    if next >= state.buf_size
-                    then next - state.buf_size
-                    else ok next
-                  ok (os2, i1)
-                else ok (os2, state.get)
-              let partials1 ← pc_stream.reset_partials partials
-              let (rc2, os4) ←
-                PcStreamOsInst.pc_program os3 profiler counter_ops.BOUNDS
-                  state.topology
-              if rc2 != 0#i32
-              then ok (rc2, os4, { state with get := i }, partials1)
+            let i ← avail % 32#u64
+            let avail1 ← avail - i
+            if avail1 != 0#u64
+            then
+              let (rc1, os2, _) ←
+                PcStreamOsInst.pm_update os1 profiler
+                  { cursor with consumed := avail1, channel := ch }
+              if rc1 != 0#i32
+              then ok (rc1, os2, state, partials)
               else
-                ok (0#i32, os4,
-                  {
-                    state
-                      with
-                      get := i, streaming := true, overflow_seen := false
-                  }, partials1)
+                let i1 ←
+                  pc_stream.advance_get state.get avail1 state.buf_size
+                let partials1 ← pc_stream.reset_partials partials
+                let (rc2, os3) ←
+                  PcStreamOsInst.pc_program os2 profiler counter_ops.BOUNDS
+                    state.topology
+                if rc2 != 0#i32
+                then ok (rc2, os3, { state with get := i1 }, partials1)
+                else
+                  ok (0#i32, os3,
+                    {
+                      state
+                        with
+                        get := i1, streaming := true, overflow_seen := false
+                    }, partials1)
+            else
+              let partials1 ← pc_stream.reset_partials partials
+              let (rc1, os2) ←
+                PcStreamOsInst.pc_program os1 profiler counter_ops.BOUNDS
+                  state.topology
+              if rc1 != 0#i32
+              then ok (rc1, os2, state, partials1)
+              else
+                ok (0#i32, os2,
+                  { state with streaming := true, overflow_seen := false },
+                  partials1)
           else
             let partials1 ← pc_stream.reset_partials partials
             let (rc1, os2) ←
@@ -22401,7 +22448,7 @@ def pc_stream.pc_stream_start_ops
               partials1)
 
 /-- [rupti::pc_stream::pc_stream_stop_ops]:
-    Source: 'src/core/pc_stream.rs', lines 273:0-286:1
+    Source: 'src/core/pc_stream.rs', lines 271:0-284:1
     Visibility: public -/
 def pc_stream.pc_stream_stop_ops
   {O : Type _} (PcStreamOsInst : pc_stream.PcStreamOs O) (os : O)
@@ -22423,7 +22470,7 @@ def pc_stream.pc_stream_stop_ops
   else ok (0#i32, os, state)
 
 /-- [rupti::pc_stream::emit_samples]: loop body 0:
-    Source: 'src/core/pc_stream.rs', lines 290:4-294:5 -/
+    Source: 'src/core/pc_stream.rs', lines 288:4-292:5 -/
 @[rust_loop_body]
 def pc_stream.emit_samples_loop.body
   (tmp : Array pc.Sample 4#usize) (n : Std.Usize) (out : Slice pc.Sample)
@@ -22448,7 +22495,7 @@ def pc_stream.emit_samples_loop.body
   else ok (done (out, emitted))
 
 /-- [rupti::pc_stream::emit_samples]: loop 0:
-    Source: 'src/core/pc_stream.rs', lines 290:4-294:5 -/
+    Source: 'src/core/pc_stream.rs', lines 288:4-292:5 -/
 @[rust_loop]
 def pc_stream.emit_samples_loop
   (out : Slice pc.Sample) (tmp : Array pc.Sample 4#usize) (n : Std.Usize)
@@ -22461,7 +22508,7 @@ def pc_stream.emit_samples_loop
     (out, emitted, k)
 
 /-- [rupti::pc_stream::emit_samples]:
-    Source: 'src/core/pc_stream.rs', lines 288:0-295:1 -/
+    Source: 'src/core/pc_stream.rs', lines 286:0-293:1 -/
 @[reducible]
 def pc_stream.emit_samples
   (out : Slice pc.Sample) (tmp : Array pc.Sample 4#usize) (n : Std.Usize)
@@ -22484,33 +22531,38 @@ def pc_stream.drain_span_packets_loop.body
     (Slice pc.Partial) × (Slice pc.Sample) × Std.Usize × Std.U64 ×
     Std.Usize))
   := do
-  let i ← off + 32#u64
-  if i <= span_bytes
+  if off <= span_bytes
   then
-    if budget > 0#usize
+    let i ← span_bytes - off
+    if i >= 32#u64
     then
-      let i1 ← emitted + 4#usize
-      let i2 ← core.slice.Slice.len out
-      if i1 <= i2
+      if budget > 0#usize
       then
-        let i3 ← start + off
-        let pkt ← PcStreamOsInst.read_packet os base i3
-        let (o, partials1, tmp1) ← pc.packet pkt partials bw tmp
-        let (partials2, out1, emitted1, dropped1, tmp2) ←
-          match o with
-          | core.option.Option.None =>
-            ok (partials1, out, emitted, dropped, tmp1)
-          | core.option.Option.Some p =>
-            do
-            let (hdr, n) := p
-            let dropped2 ←
-              if hdr.dropped
-              then core.num.U64.saturating_add dropped 1#u64
-              else ok dropped
-            let (out2, emitted2) ← pc_stream.emit_samples out tmp1 n emitted
-            ok (partials1, out2, emitted2, dropped2, tmp1)
-        let budget1 ← budget - 1#usize
-        ok (cont (partials2, out1, emitted1, dropped1, budget1, i, tmp2))
+        let i1 ← emitted + 4#usize
+        let i2 ← core.slice.Slice.len out
+        if i1 <= i2
+        then
+          let i3 ← start + off
+          let pkt ← PcStreamOsInst.read_packet os base i3
+          let (o, partials1, tmp1) ← pc.packet pkt partials bw tmp
+          let (partials2, out1, emitted1, dropped1, tmp2) ←
+            match o with
+            | core.option.Option.None =>
+              ok (partials1, out, emitted, dropped, tmp1)
+            | core.option.Option.Some p =>
+              do
+              let (hdr, n) := p
+              let dropped2 ←
+                if hdr.dropped
+                then core.num.U64.saturating_add dropped 1#u64
+                else ok dropped
+              let (out2, emitted2) ←
+                pc_stream.emit_samples out tmp1 n emitted
+              ok (partials1, out2, emitted2, dropped2, tmp1)
+          let off1 ← off + 32#u64
+          let budget1 ← budget - 1#usize
+          ok (cont (partials2, out1, emitted1, dropped1, budget1, off1, tmp2))
+        else ok (done (off, partials, out, emitted, dropped, budget))
       else ok (done (off, partials, out, emitted, dropped, budget))
     else ok (done (off, partials, out, emitted, dropped, budget))
   else ok (done (off, partials, out, emitted, dropped, budget))
@@ -22534,7 +22586,7 @@ def pc_stream.drain_span_packets_loop
     (partials, out, emitted, dropped, budget, off, tmp)
 
 /-- [rupti::pc_stream::drain_span_packets]:
-    Source: 'src/core/pc_stream.rs', lines 298:0-324:1 -/
+    Source: 'src/core/pc_stream.rs', lines 296:0-324:1 -/
 def pc_stream.drain_span_packets
   {O : Type _} (PcStreamOsInst : pc_stream.PcStreamOs O) (os : O)
   (base : Std.Usize) (start : Std.U64) (span_bytes : Std.U64) (bw : Bool)
@@ -22548,8 +22600,71 @@ def pc_stream.drain_span_packets
   pc_stream.drain_span_packets_loop PcStreamOsInst os base start span_bytes bw
     partials out emitted dropped budget 0#u64 tmp
 
+/-- [rupti::pc_stream::pc_stream_drain_ops]: loop body 0:
+    Source: 'src/core/pc_stream.rs', lines 399:8-402:9
+    Visibility: public -/
+@[rust_loop_body]
+def pc_stream.pc_stream_drain_ops_loop0.body
+  (partials : Slice pc.Partial) (n : Std.Usize)
+  (saved : Array pc.Partial 2048#usize) (i : Std.Usize) :
+  RustM (ControlFlow ((Array pc.Partial 2048#usize) × Std.Usize) (Array
+    pc.Partial 2048#usize))
+  := do
+  if i < n
+  then
+    let p ← Slice.index_usize partials i
+    let a ← Array.update saved i p
+    let i1 ← i + 1#usize
+    ok (cont (a, i1))
+  else ok (done saved)
+
+/-- [rupti::pc_stream::pc_stream_drain_ops]: loop 0:
+    Source: 'src/core/pc_stream.rs', lines 399:8-402:9
+    Visibility: public -/
+@[rust_loop]
+def pc_stream.pc_stream_drain_ops_loop0
+  (partials : Slice pc.Partial) (saved : Array pc.Partial 2048#usize)
+  (n : Std.Usize) (i : Std.Usize) :
+  RustM (Array pc.Partial 2048#usize)
+  := do
+  loop
+    (fun (saved1, i1) => pc_stream.pc_stream_drain_ops_loop0.body partials n
+      saved1 i1)
+    (saved, i)
+
+/-- [rupti::pc_stream::pc_stream_drain_ops]: loop body 1:
+    Source: 'src/core/pc_stream.rs', lines 451:12-454:13
+    Visibility: public -/
+@[rust_loop_body]
+def pc_stream.pc_stream_drain_ops_loop1.body
+  (saved_partials : Array pc.Partial 2048#usize) (n : Std.Usize)
+  (partials : Slice pc.Partial) (i : Std.Usize) :
+  RustM (ControlFlow ((Slice pc.Partial) × Std.Usize) (Slice pc.Partial))
+  := do
+  if i < n
+  then
+    let p ← Array.index_usize saved_partials i
+    let s ← Slice.update partials i p
+    let i1 ← i + 1#usize
+    ok (cont (s, i1))
+  else ok (done partials)
+
+/-- [rupti::pc_stream::pc_stream_drain_ops]: loop 1:
+    Source: 'src/core/pc_stream.rs', lines 451:12-454:13
+    Visibility: public -/
+@[rust_loop]
+def pc_stream.pc_stream_drain_ops_loop1
+  (partials : Slice pc.Partial) (saved_partials : Array pc.Partial 2048#usize)
+  (n : Std.Usize) (i : Std.Usize) :
+  RustM (Slice pc.Partial)
+  := do
+  loop
+    (fun (partials1, i1) => pc_stream.pc_stream_drain_ops_loop1.body
+      saved_partials n partials1 i1)
+    (partials, i)
+
 /-- [rupti::pc_stream::pc_stream_drain_ops]:
-    Source: 'src/core/pc_stream.rs', lines 326:0-435:1
+    Source: 'src/core/pc_stream.rs', lines 326:0-460:1
     Visibility: public -/
 def pc_stream.pc_stream_drain_ops
   {O : Type _} (PcStreamOsInst : pc_stream.PcStreamOs O) (os : O)
@@ -22591,28 +22706,23 @@ def pc_stream.pc_stream_drain_ops
                 if cursor1.available > state.buf_size
                 then ok state.buf_size
                 else ok cursor1.available
-              if avail != 0#u64
+              let i ← avail % 32#u64
+              let avail1 ← avail - i
+              if avail1 != 0#u64
               then
-                let (_, os2, _) ←
+                let (arc, os2, _) ←
                   PcStreamOsInst.pm_update os1 profiler
-                    { cursor with consumed := avail, channel := ch }
-                if state.buf_size != 0#u64
+                    { cursor with consumed := avail1, channel := ch }
+                if arc != 0#i32
                 then
-                  let base ← state.get % state.buf_size
-                  let next ← core.num.U64.wrapping_add base avail
-                  if next >= state.buf_size
-                  then
-                    let next1 ← next - state.buf_size
-                    ok ((0#i32, 0#usize, 1#u64, true), os2,
-                      { state with get := next1, overflow_seen := true },
-                      partials1, out)
-                  else
-                    ok ((0#i32, 0#usize, 1#u64, true), os2,
-                      { state with get := next, overflow_seen := true },
-                      partials1, out)
-                else
-                  ok ((0#i32, 0#usize, 1#u64, true), os2,
+                  ok ((arc, 0#usize, 1#u64, true), os2,
                     { state with overflow_seen := true }, partials1, out)
+                else
+                  let i1 ←
+                    pc_stream.advance_get state.get avail1 state.buf_size
+                  ok ((0#i32, 0#usize, 1#u64, true), os2,
+                    { state with get := i1, overflow_seen := true }, partials1,
+                    out)
               else
                 ok ((0#i32, 0#usize, 1#u64, true), os1,
                   { state with overflow_seen := true }, partials1, out)
@@ -22638,6 +22748,17 @@ def pc_stream.pc_stream_drain_ops
                     let (first, second, _) := t
                     let os2 ← PcStreamOsInst.acquire_fence os1
                     let bw ← pc.pc_is_blackwell v
+                    let saved ←
+                      core.array.repeat 2048#usize
+                        pc.Partial.Insts.CoreCloneClone
+                        { bits := 0#u64, used := 0#u8 }
+                    let i2 ← core.slice.Slice.len partials
+                    let n ← if i2 < 2048#usize
+                              then ok i2
+                              else ok 2048#usize
+                    let saved_partials ←
+                      pc_stream.pc_stream_drain_ops_loop0 partials saved n
+                        0#usize
                     let (c1, partials1, out1, emitted, dropped, budget) ←
                       pc_stream.drain_span_packets PcStreamOsInst os2
                         state.mapping.address state.get first bw partials out
@@ -22663,24 +22784,22 @@ def pc_stream.pc_stream_drain_ops
                           { cursor with consumed, channel := ch }
                       if arc != 0#i32
                       then
+                        let i3 ← core.slice.Slice.len partials2
+                        let n1 ←
+                          if i3 < 2048#usize
+                          then ok i3
+                          else ok 2048#usize
+                        let partials3 ←
+                          pc_stream.pc_stream_drain_ops_loop1 partials2
+                            saved_partials n1 0#usize
                         ok ((arc, emitted1, dropped1, false), os3, state,
-                          partials2, out2)
+                          partials3, out2)
                       else
-                        if state.buf_size != 0#u64
-                        then
-                          let i2 ← state.get % state.buf_size
-                          let next ← core.num.U64.wrapping_add i2 consumed
-                          if next >= state.buf_size
-                          then
-                            let next1 ← next - state.buf_size
-                            ok ((0#i32, emitted1, dropped1, false), os3,
-                              { state with get := next1 }, partials2, out2)
-                          else
-                            ok ((0#i32, emitted1, dropped1, false), os3,
-                              { state with get := next }, partials2, out2)
-                        else
-                          ok ((0#i32, emitted1, dropped1, false), os3, state,
-                            partials2, out2)
+                        let i3 ←
+                          pc_stream.advance_get state.get consumed
+                            state.buf_size
+                        ok ((0#i32, emitted1, dropped1, false), os3,
+                          { state with get := i3 }, partials2, out2)
                     else
                       ok ((0#i32, emitted1, dropped1, false), os2, state,
                         partials2, out2)

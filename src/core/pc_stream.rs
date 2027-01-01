@@ -238,26 +238,24 @@ pub fn pc_stream_start_ops<O: PcStreamOs>(
         return rc;
     }
     if cursor.available != 0 && state.buf_size != 0 {
+        // Align the backlog down to whole 32-byte packets so the ack
+        // covers only complete packets and `state.get` never lands on
+        // an unaligned tail that would loop forever on `avail >= 32`.
         let avail = if cursor.available > state.buf_size {
             state.buf_size
         } else {
             cursor.available
         };
-        let mut ack = Cursor::empty();
-        ack.channel = ch;
-        ack.consumed = avail;
-        let rc = os.pm_update(profiler, &mut ack);
-        if rc != 0 {
-            return rc;
-        }
-        if state.buf_size != 0 {
-            let base = state.get % state.buf_size;
-            let next = base.wrapping_add(avail);
-            state.get = if next >= state.buf_size {
-                next - state.buf_size
-            } else {
-                next
-            };
+        let avail = avail - (avail % 32);
+        if avail != 0 {
+            let mut ack = Cursor::empty();
+            ack.channel = ch;
+            ack.consumed = avail;
+            let rc = os.pm_update(profiler, &mut ack);
+            if rc != 0 {
+                return rc;
+            }
+            state.get = advance_get(state.get, avail, state.buf_size);
         }
     }
     reset_partials(partials);
@@ -309,7 +307,9 @@ fn drain_span_packets<O: PcStreamOs>(
 ) -> u64 {
     let mut off = 0u64;
     let mut tmp = [Sample::default(); 4];
-    while off + 32 <= span_bytes && *budget > 0 && *emitted + 4 <= out.len() {
+    // Overflow-safe form of `off + 32 <= span_bytes`: `off` never
+    // exceeds `span_bytes`, so `span_bytes - off` cannot underflow.
+    while off <= span_bytes && span_bytes - off >= 32 && *budget > 0 && *emitted + 4 <= out.len() {
         let pkt = os.read_packet(base, start + off);
         if let Some((hdr, n)) = pc::packet(&pkt, partials, bw, &mut tmp) {
             if hdr.dropped {
@@ -351,25 +351,25 @@ pub fn pc_stream_drain_ops<O: PcStreamOs>(
     if cursor.overflow != 0 {
         state.overflow_seen = true;
         reset_partials(partials);
+        // Align down to whole packets: acking an unaligned tail would
+        // leave `state.get` unaligned for the next drain.
         let avail = if cursor.available > state.buf_size {
             state.buf_size
         } else {
             cursor.available
         };
+        let avail = avail - (avail % 32);
         if avail != 0 {
             let mut ack = Cursor::empty();
             ack.channel = ch;
             ack.consumed = avail;
-            let _ = os.pm_update(profiler, &mut ack);
-            if state.buf_size != 0 {
-                let base = state.get % state.buf_size;
-                let next = base.wrapping_add(avail);
-                state.get = if next >= state.buf_size {
-                    next - state.buf_size
-                } else {
-                    next
-                };
+            let arc = os.pm_update(profiler, &mut ack);
+            if arc != 0 {
+                // Do not advance `state.get` for an unacknowledged
+                // consume: the ring still holds these bytes.
+                return (arc, 0, 1, true);
             }
+            state.get = advance_get(state.get, avail, state.buf_size);
         }
         return (0, 0, 1, true);
     }
@@ -382,6 +382,26 @@ pub fn pc_stream_drain_ops<O: PcStreamOs>(
     };
     os.acquire_fence();
     let bw = pc::pc_is_blackwell(v);
+    // Snapshot the partials before decoding so an ack failure can
+    // restore the exact pre-drain state: `state.get` is only advanced
+    // after a successful ack, so the same bytes decode again and
+    // half-consumed partial samples must not be double-fed. TPC
+    // indices are bounded by 2047, so a fixed 2048-entry stack array
+    // covers every entry `packet` can mutate; no heap allocation.
+    let saved_partials: [Partial; 2048] = {
+        let mut saved = [Partial { bits: 0, used: 0 }; 2048];
+        let n = if partials.len() < 2048 {
+            partials.len()
+        } else {
+            2048
+        };
+        let mut i = 0usize;
+        while i < n {
+            saved[i] = partials[i];
+            i += 1;
+        }
+        saved
+    };
     let mut emitted = 0usize;
     let mut dropped = 0u64;
     let mut budget = PC_DRAIN_MAX_PACKETS;
@@ -420,16 +440,36 @@ pub fn pc_stream_drain_ops<O: PcStreamOs>(
         ack.consumed = consumed;
         let arc = os.pm_update(profiler, &mut ack);
         if arc != 0 {
+            // Roll back partials so the unacknowledged bytes decode
+            // identically on retry; `state.get` was never advanced.
+            let n = if partials.len() < 2048 {
+                partials.len()
+            } else {
+                2048
+            };
+            let mut i = 0usize;
+            while i < n {
+                partials[i] = saved_partials[i];
+                i += 1;
+            }
             return (arc, emitted, dropped, false);
         }
-        if state.buf_size != 0 {
-            let next = (state.get % state.buf_size).wrapping_add(consumed);
-            state.get = if next >= state.buf_size {
-                next - state.buf_size
-            } else {
-                next
-            };
-        }
+        state.get = advance_get(state.get, consumed, state.buf_size);
     }
     (0, emitted, dropped, false)
+}
+
+/// Advance a ring cursor by `delta` bytes modulo `buf_size` without
+/// overflowing: both operands are reduced first and `buf_size` is at
+/// most `PC_HW_BUF_MAX` (512 MiB), so the sum cannot overflow `u64`.
+fn advance_get(get: u64, delta: u64, buf_size: u64) -> u64 {
+    if buf_size == 0 {
+        return get;
+    }
+    let next = (get % buf_size) + (delta % buf_size);
+    if next >= buf_size {
+        next - buf_size
+    } else {
+        next
+    }
 }

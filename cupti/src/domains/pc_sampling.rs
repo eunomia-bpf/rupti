@@ -243,6 +243,7 @@ struct SessionState {
     dropped_samples: u64,
     unique_pcs: usize,
     drain_cursor: usize,
+    hw_pending: bool,
     buckets: *mut PcBucket,
     drain_buf: *mut Sample,
     backend: Backend,
@@ -272,6 +273,7 @@ impl SessionState {
             dropped_samples: 0,
             unique_pcs: 0,
             drain_cursor: 0,
+            hw_pending: false,
             buckets: null_mut(),
             drain_buf: null_mut(),
             backend: Backend::empty(),
@@ -367,7 +369,39 @@ fn claim_existing(ctx_key: *mut c_void) -> Result<&'static PcSessionSlot, c_int>
     Err(7)
 }
 
+/// Bounded table-level lock serializing `claim_new` lookup + slot claim.
+/// The 1024-spin bound makes contention fail with `Err(12)` instead of
+/// blocking forever; the lock is released immediately after the slot is
+/// claimed, so no I/O ever runs under it.
+static PC_TABLE_LOCK: AtomicBool = AtomicBool::new(false);
+
+struct TableLockGuard;
+impl Drop for TableLockGuard {
+    fn drop(&mut self) {
+        PC_TABLE_LOCK.store(false, Ordering::Release);
+    }
+}
+
+fn acquire_table_lock() -> Option<TableLockGuard> {
+    for _ in 0..1024 {
+        if PC_TABLE_LOCK
+            .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
+            .is_ok()
+        {
+            return Some(TableLockGuard);
+        }
+        core::hint::spin_loop();
+    }
+    None
+}
+
 fn claim_new(ctx_key: *mut c_void) -> Result<&'static PcSessionSlot, c_int> {
+    // Hold the table lock across the duplicate check and the slot claim
+    // so two concurrent enables cannot both pass the checks and claim
+    // the same (or a duplicate-context) slot.
+    let Some(_guard) = acquire_table_lock() else {
+        return Err(12);
+    };
     let mut empty: Option<&'static PcSessionSlot> = None;
     for slot in &PC_SESSIONS {
         let cur = slot.ctx.load(Ordering::Acquire);
@@ -388,19 +422,30 @@ fn claim_new(ctx_key: *mut c_void) -> Result<&'static PcSessionSlot, c_int> {
         slot.busy.store(false, Ordering::Release);
         return Err(12);
     }
+    // Publish the context and release the table lock before any I/O:
+    // `slot.busy` alone serializes this slot from here on.
+    slot.ctx.store(ctx_key, Ordering::Release);
+    drop(_guard);
     Ok(slot)
 }
 
-unsafe fn reset_buckets(s: &mut SessionState) {
+/// Clear only the collected PC buckets and pagination state (used when
+/// the stall-reason mask changes, so no stale stall reasons survive).
+unsafe fn reset_collection(s: &mut SessionState) {
     if !s.buckets.is_null() {
         unsafe {
             core::ptr::write_bytes(s.buckets, 0, PC_BUCKET_CAP);
         }
     }
-    s.total_samples = 0;
-    s.dropped_samples = 0;
     s.unique_pcs = 0;
     s.drain_cursor = 0;
+    s.hw_pending = false;
+}
+
+unsafe fn reset_buckets(s: &mut SessionState) {
+    unsafe { reset_collection(s) };
+    s.total_samples = 0;
+    s.dropped_samples = 0;
     s.hw_overflow = false;
 }
 
@@ -428,6 +473,7 @@ unsafe fn drain_hw_into_buckets(s: &mut SessionState) -> c_int {
     }
     let buckets = unsafe { core::slice::from_raw_parts_mut(s.buckets, PC_BUCKET_CAP) };
     let mut round = 0usize;
+    let mut last_full = false;
     while round < DRAIN_ROUNDS {
         let mut count = 0usize;
         let mut dropped = 0u64;
@@ -448,31 +494,47 @@ unsafe fn drain_hw_into_buckets(s: &mut SessionState) -> c_int {
         s.dropped_samples = s.dropped_samples.saturating_add(dropped);
         if ov != 0 {
             s.hw_overflow = true;
+            s.hw_pending = false;
             break;
         }
         let n = count.min(DRAIN_BATCH);
+        last_full = n == DRAIN_BATCH;
         for i in 0..n {
             let sample = unsafe { s.drain_buf.add(i).read() };
             s.total_samples = s.total_samples.saturating_add(1);
-            if pc::pc_bucket_record(buckets, sample.pc, sample.reason, s.stall_mask) == 2 {
-                s.unique_pcs += 1;
+            if pc::pc_bucket_record(buckets, sample.pc, sample.reason, s.stall_mask)
+                == pc::PC_RECORD_DROPPED
+            {
+                s.dropped_samples = s.dropped_samples.saturating_add(1);
             }
         }
-        if n < DRAIN_BATCH {
+        if !last_full {
             break;
         }
         round += 1;
     }
+    // `unique_pcs` is derived: count occupied buckets once per drain
+    // instead of tracking allocation vs update during recording.
+    s.unique_pcs = buckets.iter().filter(|b| b.pc != 0).count();
+    // A full final batch at the round cap means the ring may still hold
+    // unread bytes; the next GetData must drain again instead of
+    // silently dropping them.
+    s.hw_pending = last_full && round >= DRAIN_ROUNDS;
     0
 }
 
-unsafe fn write_pc_bucket(dst: *mut PcSamplingPcData, bucket: &PcBucket, stall_cap: usize) {
+unsafe fn write_pc_bucket(
+    dst: *mut PcSamplingPcData,
+    bucket: &PcBucket,
+    stall_cap: usize,
+    stall_mask: u32,
+) {
     let mut written = 0usize;
     let sr_ptr = unsafe { addr_of!((*dst).stall_reason).read() };
     if !sr_ptr.is_null() && common::valid(sr_ptr, stall_cap) {
         for r in 0..PC_STALL_REASON_COUNT {
             let cnt = bucket.stalls[r];
-            if cnt != 0 && written < stall_cap {
+            if cnt != 0 && written < stall_cap && (stall_mask >> r) & 1 != 0 {
                 unsafe {
                     sr_ptr.add(written).write(PcSamplingStallReason {
                         index: (r + 1) as u32,
@@ -520,7 +582,11 @@ unsafe fn fill_sampling_data(s: &mut SessionState, out: *mut PcSamplingData) -> 
         unsafe { reset_buckets(s) };
         return 8;
     }
-    let (emit, remaining) = pc::pc_drain_plan(s.unique_pcs, s.drain_cursor, collect_cap);
+    let (emit, _planned_remaining) = pc::pc_drain_plan(s.unique_pcs, s.drain_cursor, collect_cap);
+    // CUPTI pagination semantics: `total_num_pcs` is the session total
+    // of unique PCs collected so far (not just this page), and
+    // `remaining_num_pcs` is what follows this page.
+    let total_unique = s.unique_pcs;
     let mut emitted = 0usize;
     let mut seen = 0usize;
     if !s.buckets.is_null() && emit > 0 {
@@ -531,7 +597,7 @@ unsafe fn fill_sampling_data(s: &mut SessionState, out: *mut PcSamplingData) -> 
             }
             if seen >= s.drain_cursor && emitted < emit {
                 unsafe {
-                    write_pc_bucket(pc_arr.add(emitted), b, s.stall_selected_count);
+                    write_pc_bucket(pc_arr.add(emitted), b, s.stall_selected_count, s.stall_mask);
                 }
                 emitted += 1;
             }
@@ -541,11 +607,12 @@ unsafe fn fill_sampling_data(s: &mut SessionState, out: *mut PcSamplingData) -> 
             }
         }
     }
-    s.drain_cursor += emitted;
+    s.drain_cursor = s.drain_cursor.saturating_add(emitted);
+    let remaining = total_unique.saturating_sub(s.drain_cursor);
     unsafe {
         addr_of_mut!((*out).total_samples).write(s.total_samples);
         addr_of_mut!((*out).dropped_samples).write(s.dropped_samples);
-        addr_of_mut!((*out).total_num_pcs).write(emitted);
+        addr_of_mut!((*out).total_num_pcs).write(total_unique);
         addr_of_mut!((*out).remaining_num_pcs).write(remaining);
         addr_of_mut!((*out).range_id).write(s.range_id);
         addr_of_mut!((*out).non_usr_kernels_total_samples).write(0);
@@ -574,7 +641,10 @@ unsafe fn write_attr_u32(info: *mut PcSamplingConfigInfo, v: u32) {
     unsafe { addr_of_mut!((*info).data).cast::<u32>().write(v) };
 }
 
-unsafe fn apply_one_attr(s: &mut SessionState, info: *mut PcSamplingConfigInfo) -> c_int {
+/// Validate one attribute against a scratch copy of the session state
+/// only; no field of `s` is touched, so a later invalid attribute in
+/// the same batch rolls back the whole `SetConfig`.
+unsafe fn validate_one_attr(_s: &SessionState, info: *mut PcSamplingConfigInfo) -> c_int {
     let ty = unsafe { addr_of!((*info).attribute_type).read() };
     let (val, ptr_ok) = match ty {
         1 | 5 | 6 | 7 | 9 => (unsafe { read_attr_u32(info) } as u64, true),
@@ -593,22 +663,13 @@ unsafe fn apply_one_attr(s: &mut SessionState, info: *mut PcSamplingConfigInfo) 
         }
         _ => (0, false),
     };
-    let mut rc = pc::pc_validate_attr_set(ty, val, ptr_ok);
-    if rc == 0 {
-        rc = unsafe { commit_one_attr(s, info, ty, val) };
+    let rc = pc::pc_validate_attr_set(ty, val, ptr_ok);
+    if rc != 0 {
+        return rc;
     }
-    unsafe { addr_of_mut!((*info).attribute_status).write(rc) };
-    rc
-}
-
-unsafe fn commit_one_attr(
-    s: &mut SessionState,
-    info: *const PcSamplingConfigInfo,
-    ty: u32,
-    val: u64,
-) -> c_int {
+    // Deep-check attr 2's index list and attr 8's buffer without
+    // committing: mirror the checks `commit_one_attr` performs.
     match ty {
-        1 => s.period = val as u32,
         2 => {
             let cnt = val as usize;
             let ptr = unsafe { addr_of!((*info).data).cast::<*const u32>().add(1).read() };
@@ -616,26 +677,17 @@ unsafe fn commit_one_attr(
                 return 1;
             }
             let slice = unsafe { core::slice::from_raw_parts(ptr, cnt) };
-            let Some(mask) = pc::pc_build_stall_mask(slice) else {
+            if pc::pc_build_stall_mask(slice).is_none() {
                 return 1;
-            };
-            s.stall_mask = mask;
-            s.stall_selected_count = (mask.count_ones() as usize).min(PC_STALL_REASON_COUNT);
+            }
         }
-        3 => s.scratch_size = val as usize,
-        4 => s.hw_buf_size = val as usize,
-        5 => s.mode = val as u32,
-        6 => s.start_stop = val != 0,
-        7 => s.output_fmt = val as u32,
         8 => {
             let buf = unsafe { addr_of!((*info).data).cast::<*mut PcSamplingData>().read() };
             if !common::valid(buf, 1) {
                 return 1;
             }
-            s.data_buf = buf;
         }
-        9 => s.sleep_span = val as u32,
-        _ => return 1,
+        _ => {}
     }
     0
 }
@@ -699,7 +751,7 @@ unsafe fn ensure_continuous_started(s: &mut SessionState) -> c_int {
     0
 }
 
-unsafe fn teardown_slot_locked(slot: &PcSessionSlot) -> c_int {
+unsafe fn teardown_slot_locked(slot: &PcSessionSlot, flush_user_buf: bool) -> c_int {
     let s = unsafe { &mut *slot.state.get() };
     let mut rc = 0;
     if s.enabled {
@@ -713,8 +765,8 @@ unsafe fn teardown_slot_locked(slot: &PcSessionSlot) -> c_int {
             s.running = false;
         }
         if s.stream_open {
-            if !s.data_buf.is_null() {
-                if s.drain_cursor == 0 {
+            if flush_user_buf && !s.data_buf.is_null() {
+                if s.drain_cursor == 0 || s.hw_pending {
                     let _ = unsafe { drain_hw_into_buckets(s) };
                 }
                 let _ = unsafe { fill_sampling_data(s, s.data_buf) };
@@ -746,7 +798,9 @@ pub(crate) fn pc_sampling_cleanup() -> c_int {
             }
             continue;
         }
-        let status = unsafe { teardown_slot_locked(slot) };
+        // Never write into a caller-registered samplingDataBuffer here:
+        // the caller may already have freed it before cuptiFinalize.
+        let status = unsafe { teardown_slot_locked(slot, false) };
         slot.busy.store(false, Ordering::Release);
         if rc == 0 {
             rc = status;
@@ -768,9 +822,18 @@ unsafe extern "C" fn rs_pc_enable(p: *mut PcSamplingCtxParams) -> c_int {
     let _saved = SavedErrno::new();
     let ctx_raw = unsafe { addr_of!((*p).ctx).read() };
     let ctx_key = resolve_ctx_key(ctx_raw);
-    let rc = match (load_backend(), claim_new(ctx_key)) {
-        (Err(e), _) | (_, Err(e)) => e,
-        (Ok(backend), Ok(slot)) => {
+    // Load the backend FIRST: a failure must return before any slot
+    // is claimed, so no slot's `busy` flag can leak.
+    let backend = match load_backend() {
+        Ok(b) => b,
+        Err(e) => {
+            unsafe { ffi::finish() };
+            return state::set_last_error(e);
+        }
+    };
+    let rc = match claim_new(ctx_key) {
+        Err(e) => e,
+        Ok(slot) => {
             let s = unsafe { &mut *slot.state.get() };
             let r = pc::pc_lifecycle_op(0, s.enabled, s.start_stop, s.running);
             let res = if r != 0 {
@@ -788,7 +851,7 @@ unsafe extern "C" fn rs_pc_enable(p: *mut PcSamplingCtxParams) -> c_int {
                 } else {
                     *s = SessionState::empty();
                     s.enabled = true;
-                    s.ordinal = resolve_ordinal(ctx_raw);
+                    s.ordinal = resolve_ordinal(ctx_key);
                     s.buckets = buckets;
                     s.drain_buf = drain_buf;
                     s.backend = backend;
@@ -796,13 +859,16 @@ unsafe extern "C" fn rs_pc_enable(p: *mut PcSamplingCtxParams) -> c_int {
                     if orc != 0 {
                         unsafe { free_session_mem(s) };
                         *s = SessionState::empty();
+                        slot.ctx.store(null_mut(), Ordering::Release);
                         orc
                     } else {
-                        slot.ctx.store(ctx_key, Ordering::Release);
                         0
                     }
                 }
             };
+            if res != 0 {
+                slot.ctx.store(null_mut(), Ordering::Release);
+            }
             slot.busy.store(false, Ordering::Release);
             res
         }
@@ -825,7 +891,7 @@ unsafe extern "C" fn rs_pc_disable(p: *mut PcSamplingCtxParams) -> c_int {
     let rc = match claim_existing(ctx_key) {
         Err(e) => e,
         Ok(slot) => {
-            let res = unsafe { teardown_slot_locked(slot) };
+            let res = unsafe { teardown_slot_locked(slot, true) };
             slot.busy.store(false, Ordering::Release);
             res
         }
@@ -834,6 +900,117 @@ unsafe extern "C" fn rs_pc_disable(p: *mut PcSamplingCtxParams) -> c_int {
     state::set_last_error(rc)
 }
 export_cupti!(cuptiPCSamplingDisable => rs_pc_disable);
+
+struct SetConfigCandidates {
+    period: u32,
+    mode: u32,
+    start_stop: bool,
+    output_fmt: u32,
+    sleep_span: u32,
+    scratch_size: usize,
+    hw_buf_size: usize,
+    stall_mask: Option<u32>,
+    data_buf: Option<*mut PcSamplingData>,
+}
+
+/// Validate EVERY attribute into local candidates, writing each
+/// attribute's `attribute_status`. Returns 0 only when all
+/// attributes validate; the first failing attribute's error is
+/// returned and no state is touched.
+unsafe fn stage_set_config(
+    s: &SessionState,
+    arr: *mut PcSamplingConfigInfo,
+    num: usize,
+) -> (c_int, SetConfigCandidates) {
+    let mut cand = SetConfigCandidates {
+        period: s.period,
+        mode: s.mode,
+        start_stop: s.start_stop,
+        output_fmt: s.output_fmt,
+        sleep_span: s.sleep_span,
+        scratch_size: s.scratch_size,
+        hw_buf_size: s.hw_buf_size,
+        stall_mask: None,
+        data_buf: None,
+    };
+    for i in 0..num {
+        let info = unsafe { arr.add(i) };
+        let vr = unsafe { validate_one_attr(s, info) };
+        unsafe { addr_of_mut!((*info).attribute_status).write(vr as c_int) };
+        if vr != 0 {
+            return (vr, cand);
+        }
+        let ty = unsafe { addr_of!((*info).attribute_type).read() };
+        let val = match ty {
+            1 | 5 | 6 | 7 | 9 => (unsafe { read_attr_u32(info) }) as u64,
+            2..=4 => (unsafe { addr_of!((*info).data).cast::<usize>().read() }) as u64,
+            8 => 0,
+            _ => return (1, cand),
+        };
+        match ty {
+            1 => cand.period = val as u32,
+            2 => {
+                let ptr = unsafe { addr_of!((*info).data).cast::<*const u32>().add(1).read() };
+                let slice = unsafe { core::slice::from_raw_parts(ptr, val as usize) };
+                cand.stall_mask = pc::pc_build_stall_mask(slice);
+            }
+            3 => cand.scratch_size = val as usize,
+            4 => cand.hw_buf_size = val as usize,
+            5 => cand.mode = val as u32,
+            6 => cand.start_stop = val != 0,
+            7 => cand.output_fmt = val as u32,
+            8 => {
+                cand.data_buf =
+                    Some(unsafe { addr_of!((*info).data).cast::<*mut PcSamplingData>().read() });
+            }
+            9 => cand.sleep_span = val as u32,
+            _ => return (1, cand),
+        }
+    }
+    (0, cand)
+}
+
+/// Commit fully validated candidates: stop a continuous stream,
+/// apply the fields, reopen the hardware buffer if its size changed,
+/// then restart continuous collection.
+unsafe fn commit_set_config(s: &mut SessionState, cand: SetConfigCandidates) -> c_int {
+    if s.running && !s.start_stop {
+        if let Some(stop_fn) = s.backend.stop {
+            let _ = unsafe { stop_fn(s.ordinal) };
+        }
+        s.running = false;
+        s.started = false;
+    }
+    let prev_hw = s.hw_buf_size;
+    s.period = cand.period;
+    s.mode = cand.mode;
+    s.start_stop = cand.start_stop;
+    s.output_fmt = cand.output_fmt;
+    s.sleep_span = cand.sleep_span;
+    s.scratch_size = cand.scratch_size;
+    s.hw_buf_size = cand.hw_buf_size;
+    if let Some(mask) = cand.stall_mask {
+        s.stall_mask = mask;
+        s.stall_selected_count = (mask.count_ones() as usize).min(PC_STALL_REASON_COUNT);
+        // Changing the stall mask invalidates previously collected counts.
+        unsafe { reset_collection(s) };
+    }
+    if let Some(buf) = cand.data_buf {
+        s.data_buf = buf;
+    }
+    let mut res = 0;
+    if s.hw_buf_size != prev_hw && s.stream_open {
+        if let Some(close_fn) = s.backend.close {
+            let _ = unsafe { close_fn(s.ordinal) };
+            s.stream_open = false;
+        }
+        res = unsafe { ensure_stream_open(s) };
+    }
+    if res == 0 && !s.start_stop {
+        res = unsafe { ensure_continuous_started(s) };
+    }
+    res
+}
 
 #[no_mangle]
 unsafe extern "C" fn rs_pc_set_config(p: *mut PcSamplingConfigParams) -> c_int {
@@ -856,30 +1033,14 @@ unsafe extern "C" fn rs_pc_set_config(p: *mut PcSamplingConfigParams) -> c_int {
             let s = unsafe { &mut *slot.state.get() };
             let mut res = pc::pc_lifecycle_op(2, s.enabled, s.start_stop, s.running);
             if res == 0 {
-                if s.running && !s.start_stop {
-                    if let Some(stop_fn) = s.backend.stop {
-                        let _ = unsafe { stop_fn(s.ordinal) };
-                    }
-                    s.running = false;
-                    s.started = false;
-                }
-                let prev_hw = s.hw_buf_size;
-                for i in 0..num {
-                    let ar = unsafe { apply_one_attr(s, arr.add(i)) };
-                    if ar != 0 && res == 0 {
-                        res = ar;
-                    }
-                }
-                if res == 0 && s.hw_buf_size != prev_hw && s.stream_open {
-                    if let Some(close_fn) = s.backend.close {
-                        let _ = unsafe { close_fn(s.ordinal) };
-                        s.stream_open = false;
-                    }
-                    res = unsafe { ensure_stream_open(s) };
-                }
-                if res == 0 && !s.start_stop {
-                    res = unsafe { ensure_continuous_started(s) };
-                }
+                // Atomic SetConfig: validate every attribute into
+                // local candidates first; commit only if all pass.
+                let (stage_rc, cand) = unsafe { stage_set_config(s, arr, num) };
+                res = if stage_rc == 0 {
+                    unsafe { commit_set_config(s, cand) }
+                } else {
+                    stage_rc
+                };
             }
             slot.busy.store(false, Ordering::Release);
             res
@@ -1010,7 +1171,15 @@ unsafe extern "C" fn rs_pc_get_data(p: *mut PcSamplingGetDataParams) -> c_int {
         return state::set_last_error(1);
     }
     let out = unsafe { addr_of!((*p).pc_sampling_data).read() };
-    if out.is_null() {
+    // Validate the output struct fully BEFORE any draining: a bad
+    // `size`, `collectNumPcs` or `pPcData` must not consume hardware
+    // samples that a later, valid GetData would need.
+    if out.is_null() || !common::valid(out, 1) || unsafe { addr_of!((*out).size).read() } < 73 {
+        return state::set_last_error(1);
+    }
+    let collect_cap = unsafe { addr_of!((*out).collect_num_pcs).read() };
+    let pc_arr = unsafe { addr_of!((*out).p_pc_data).read() };
+    if collect_cap > 0 && !common::valid(pc_arr, collect_cap) {
         return state::set_last_error(1);
     }
     if !ffi::begin() {
@@ -1026,7 +1195,7 @@ unsafe extern "C" fn rs_pc_get_data(p: *mut PcSamplingGetDataParams) -> c_int {
             if res == 0 && !s.start_stop {
                 res = unsafe { ensure_continuous_started(s) };
             }
-            if res == 0 && s.drain_cursor == 0 {
+            if res == 0 && (s.drain_cursor == 0 || s.hw_pending) {
                 res = unsafe { drain_hw_into_buckets(s) };
             }
             if res == 0 {
@@ -1058,7 +1227,7 @@ unsafe extern "C" fn rs_pc_get_num_stalls(p: *mut PcSamplingGetNumStallReasonsPa
         return state::set_last_error(1);
     }
     unsafe { out.write(PC_STALL_REASON_COUNT) };
-    0
+    state::set_last_error(0)
 }
 export_cupti!(cuptiPCSamplingGetNumStallReasons => rs_pc_get_num_stalls);
 
@@ -1083,22 +1252,28 @@ unsafe extern "C" fn rs_pc_get_stalls(p: *mut PcSamplingGetStallReasonsParams) -
     {
         return state::set_last_error(1);
     }
-    for (i, label) in STALL_REASON_NAMES.iter().enumerate() {
-        let dst = unsafe { names.add(i).read() };
+    // Pre-validate ALL destination strings before writing any index
+    // or name, so a bad pointer never leaves partial output behind.
+    let mut dsts = [null_mut::<c_char>(); PC_STALL_REASON_COUNT];
+    for (dst_slot, name_slot) in dsts.iter_mut().zip(0..PC_STALL_REASON_COUNT) {
+        let dst = unsafe { names.add(name_slot).read() };
         if !common::valid(dst, STALL_STRING_SIZE) {
             return state::set_last_error(1);
         }
+        *dst_slot = dst;
+    }
+    for (i, label) in STALL_REASON_NAMES.iter().enumerate() {
         let bytes = label.to_bytes_with_nul();
         let copy_len = bytes.len().min(STALL_STRING_SIZE);
         unsafe {
             idxs.add(i).write((i + 1) as u32);
-            copy_nonoverlapping(bytes.as_ptr().cast::<c_char>(), dst, copy_len);
+            copy_nonoverlapping(bytes.as_ptr().cast::<c_char>(), dsts[i], copy_len);
             if copy_len == STALL_STRING_SIZE {
-                dst.add(STALL_STRING_SIZE - 1).write(0);
+                dsts[i].add(STALL_STRING_SIZE - 1).write(0);
             }
         }
     }
-    0
+    state::set_last_error(0)
 }
 export_cupti!(cuptiPCSamplingGetStallReasons => rs_pc_get_stalls);
 
@@ -1119,13 +1294,17 @@ unsafe extern "C" fn rs_get_cubin_crc(p: *mut GetCubinCrcParams) -> c_int {
     let mut crc = 0u64;
     let cb: Option<ComputeCrcFn> = unsafe { fn_from_ptr(CRC_CALLBACK.load(Ordering::Acquire)) };
     if let Some(func) = cb {
+        // The registered compute function runs on the caller's stack
+        // (not under activity-callback dispatch), so preserve errno
+        // across it but do not take the SUBSCRIBED callback guard.
+        let _saved = SavedErrno::new();
         unsafe { func(cubin, cubin_sz, &mut crc) };
     } else {
         let slice = unsafe { core::slice::from_raw_parts(cubin.cast::<u8>(), cubin_sz) };
         crc = pc::pc_cubin_crc(slice);
     }
     unsafe { addr_of_mut!((*p).cubin_crc).write(crc) };
-    0
+    state::set_last_error(0)
 }
 export_cupti!(cuptiGetCubinCrc => rs_get_cubin_crc);
 
@@ -1135,7 +1314,7 @@ unsafe extern "C" fn rs_register_crc_cb(cb: *mut c_void) -> c_int {
         return state::set_last_error(1);
     }
     CRC_CALLBACK.store(cb, Ordering::Release);
-    0
+    state::set_last_error(0)
 }
 export_cupti!(cuptiRegisterComputeCrcCallback => rs_register_crc_cb);
 
@@ -1157,6 +1336,6 @@ unsafe extern "C" fn rs_activity_configure_pc(
         return state::set_last_error(38);
     }
     LEGACY_PC_PERIOD.store(exp, Ordering::Release);
-    0
+    state::set_last_error(0)
 }
 export_cupti!(cuptiActivityConfigurePCSampling => rs_activity_configure_pc);

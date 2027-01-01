@@ -691,7 +691,7 @@ structure pc.Hot where
   issued_lanes : Std.U64
 
 /-- [rupti::pc::PcBucket]
-    Source: 'src/core/pc.rs', lines 450:0-456:1
+    Source: 'src/core/pc.rs', lines 470:0-476:1
     Visibility: public -/
 structure pc.PcBucket where
   pc : Std.U64

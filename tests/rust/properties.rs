@@ -3264,7 +3264,7 @@ fn metric_descriptors_cover_valid_slots_and_widen_pcie() {
 }
 
 #[test]
-fn pr_e_verified_pc_sampling_core() {
+fn verified_pc_sampling_core() {
     use rupti::pc::*;
     use rupti::pma::Variant;
 
@@ -3305,6 +3305,28 @@ fn pr_e_verified_pc_sampling_core() {
     );
     assert!(pc_dma_buffer_bytes(PC_HW_BUF_MIN + 1, 65536, false) > PC_HW_BUF_MIN);
     assert_eq!(pc_dma_buffer_bytes(PC_HW_BUF_MIN, 0, false) % 4096, 0);
+    // page == 0 short-circuits to the minimum, regardless of request.
+    assert_eq!(pc_dma_buffer_bytes(0, 0, false), PC_HW_BUF_MIN);
+    assert_eq!(pc_dma_buffer_bytes(u64::MAX, 0, true), PC_HW_BUF_MIN);
+    // Oversize or non-dividing page requests stay within [MIN, MAX],
+    // 32-byte aligned.
+    for page in [1u64, 4096, 65536, 1 << 20, (1 << 20) + 1, u64::MAX] {
+        for req in [
+            0u64,
+            1,
+            PC_HW_BUF_MIN + 1,
+            PC_HW_BUF_MAX - 1,
+            PC_HW_BUF_MAX + 1,
+            u64::MAX,
+        ] {
+            let v = pc_dma_buffer_bytes(req, page, false);
+            assert!(
+                (PC_HW_BUF_MIN..=PC_HW_BUF_MAX).contains(&v),
+                "page={page} req={req} v={v}"
+            );
+            assert_eq!(v % 32, 0, "page={page} req={req} v={v}");
+        }
+    }
 
     // 4. Configuration attribute set/get validation.
     assert_eq!(pc_validate_attr_set(1, 12, false), 0);
@@ -3318,6 +3340,8 @@ fn pr_e_verified_pc_sampling_core() {
     assert_eq!(pc_validate_attr_set(3, PC_SCRATCH_MIN - 1, false), 1);
     assert_eq!(pc_validate_attr_set(4, PC_HW_BUF_MIN, false), 0);
     assert_eq!(pc_validate_attr_set(4, PC_HW_BUF_MIN - 1, false), 1);
+    assert_eq!(pc_validate_attr_set(4, PC_HW_BUF_MAX, false), 0);
+    assert_eq!(pc_validate_attr_set(4, PC_HW_BUF_MAX + 1, false), 1);
     assert_eq!(pc_validate_attr_set(5, PC_MODE_CONTINUOUS as u64, false), 0);
     assert_eq!(pc_validate_attr_set(5, PC_MODE_SERIALIZED as u64, false), 0);
     assert_eq!(pc_validate_attr_set(5, 3, false), 1);
@@ -3449,33 +3473,35 @@ fn pr_e_verified_pc_sampling_core() {
     );
     // Filtered-out stall reason returns 0 and does not allocate a bucket.
     assert_eq!(pc_bucket_record(&mut buckets, 0x100, 2, 1 << 0), 0);
-    // Insert & accumulate.
+    // Insert & accumulate: both a new bucket and an existing one return
+    // PC_RECORD_STORED.
     assert_eq!(
         pc_bucket_record(&mut buckets, 0x1000, 1, PC_STALL_ALL_MASK),
-        2
+        PC_RECORD_STORED
     );
     assert_eq!(
         pc_bucket_record(&mut buckets, 0x1000, 4, PC_STALL_ALL_MASK),
-        1
+        PC_RECORD_STORED
     );
     assert_eq!(
         pc_bucket_record(&mut buckets, 0x1000, 4, PC_STALL_ALL_MASK),
-        1
+        PC_RECORD_STORED
     );
     let b = buckets.iter().find(|b| b.pc == 0x1000).unwrap();
     assert_eq!(b.total, 3);
     assert_eq!(b.stalls[0], 1);
     assert_eq!(b.stalls[3], 2);
-    // Fill all 8 slots, then 9th unique PC returns 0 cleanly without panicking.
+    // Fill all 8 slots, then 9th unique PC returns PC_RECORD_DROPPED
+    // cleanly without panicking (probe limit exhausted).
     for k in 1..8u64 {
         assert_eq!(
             pc_bucket_record(&mut buckets, 0x2000 + k * 0x10, 1, PC_STALL_ALL_MASK),
-            2
+            PC_RECORD_STORED
         );
     }
     assert_eq!(
         pc_bucket_record(&mut buckets, 0x9990, 1, PC_STALL_ALL_MASK),
-        0
+        PC_RECORD_DROPPED
     );
 
     // 11. 64-bit FNV-1a cubin CRC.

@@ -385,6 +385,68 @@ static_assert(offsetof(CUpti_PCSamplingConfigurationInfo, attributeStatus) ==
               offsetof(PcSamplingConfigInfo, attributeStatus));
 static_assert(offsetof(CUpti_PCSamplingConfigurationInfo, attributeData) ==
               offsetof(PcSamplingConfigInfo, data));
+static_assert(sizeof(decltype(CUpti_PCSamplingConfigurationInfo::attributeData)) ==
+              sizeof(PcSamplingConfigInfo::data));
+static_assert(offsetof(CUpti_PCSamplingConfigurationInfo, attributeData.invalidData) ==
+              offsetof(PcSamplingConfigInfo, data));
+static_assert(sizeof(decltype(CUpti_PCSamplingConfigurationInfo::attributeData.invalidData)) ==
+              sizeof(PcSamplingConfigInfo::data));
+static_assert(offsetof(CUpti_PCSamplingConfigurationInfo, attributeData.samplingPeriodData) ==
+              offsetof(PcSamplingConfigInfo, data));
+static_assert(offsetof(CUpti_PCSamplingConfigurationInfo, attributeData.samplingPeriodData.samplingPeriod) ==
+              offsetof(PcSamplingConfigInfo, data));
+static_assert(sizeof(decltype(CUpti_PCSamplingConfigurationInfo::attributeData.samplingPeriodData)) ==
+              sizeof(uint32_t));
+static_assert(offsetof(CUpti_PCSamplingConfigurationInfo, attributeData.stallReasonData) ==
+              offsetof(PcSamplingConfigInfo, data));
+static_assert(offsetof(CUpti_PCSamplingConfigurationInfo, attributeData.stallReasonData.stallReasonCount) ==
+              offsetof(PcSamplingConfigInfo, data));
+static_assert(offsetof(CUpti_PCSamplingConfigurationInfo, attributeData.stallReasonData.pStallReasonIndex) ==
+              offsetof(PcSamplingConfigInfo, data) + sizeof(size_t));
+static_assert(sizeof(decltype(CUpti_PCSamplingConfigurationInfo::attributeData.stallReasonData)) ==
+              2 * sizeof(size_t));
+static_assert(offsetof(CUpti_PCSamplingConfigurationInfo, attributeData.scratchBufferSizeData) ==
+              offsetof(PcSamplingConfigInfo, data));
+static_assert(offsetof(CUpti_PCSamplingConfigurationInfo, attributeData.scratchBufferSizeData.scratchBufferSize) ==
+              offsetof(PcSamplingConfigInfo, data));
+static_assert(sizeof(decltype(CUpti_PCSamplingConfigurationInfo::attributeData.scratchBufferSizeData)) ==
+              sizeof(size_t));
+static_assert(offsetof(CUpti_PCSamplingConfigurationInfo, attributeData.hardwareBufferSizeData) ==
+              offsetof(PcSamplingConfigInfo, data));
+static_assert(offsetof(CUpti_PCSamplingConfigurationInfo, attributeData.hardwareBufferSizeData.hardwareBufferSize) ==
+              offsetof(PcSamplingConfigInfo, data));
+static_assert(sizeof(decltype(CUpti_PCSamplingConfigurationInfo::attributeData.hardwareBufferSizeData)) ==
+              sizeof(size_t));
+static_assert(offsetof(CUpti_PCSamplingConfigurationInfo, attributeData.collectionModeData) ==
+              offsetof(PcSamplingConfigInfo, data));
+static_assert(offsetof(CUpti_PCSamplingConfigurationInfo, attributeData.collectionModeData.collectionMode) ==
+              offsetof(PcSamplingConfigInfo, data));
+static_assert(sizeof(decltype(CUpti_PCSamplingConfigurationInfo::attributeData.collectionModeData)) ==
+              sizeof(uint32_t));
+static_assert(offsetof(CUpti_PCSamplingConfigurationInfo, attributeData.enableStartStopControlData) ==
+              offsetof(PcSamplingConfigInfo, data));
+static_assert(offsetof(CUpti_PCSamplingConfigurationInfo, attributeData.enableStartStopControlData.enableStartStopControl) ==
+              offsetof(PcSamplingConfigInfo, data));
+static_assert(sizeof(decltype(CUpti_PCSamplingConfigurationInfo::attributeData.enableStartStopControlData)) ==
+              sizeof(uint32_t));
+static_assert(offsetof(CUpti_PCSamplingConfigurationInfo, attributeData.outputDataFormatData) ==
+              offsetof(PcSamplingConfigInfo, data));
+static_assert(offsetof(CUpti_PCSamplingConfigurationInfo, attributeData.outputDataFormatData.outputDataFormat) ==
+              offsetof(PcSamplingConfigInfo, data));
+static_assert(sizeof(decltype(CUpti_PCSamplingConfigurationInfo::attributeData.outputDataFormatData)) ==
+              sizeof(uint32_t));
+static_assert(offsetof(CUpti_PCSamplingConfigurationInfo, attributeData.samplingDataBufferData) ==
+              offsetof(PcSamplingConfigInfo, data));
+static_assert(offsetof(CUpti_PCSamplingConfigurationInfo, attributeData.samplingDataBufferData.samplingDataBuffer) ==
+              offsetof(PcSamplingConfigInfo, data));
+static_assert(sizeof(decltype(CUpti_PCSamplingConfigurationInfo::attributeData.samplingDataBufferData)) ==
+              sizeof(void *));
+static_assert(offsetof(CUpti_PCSamplingConfigurationInfo, attributeData.workerThreadPeriodicSleepSpanData) ==
+              offsetof(PcSamplingConfigInfo, data));
+static_assert(offsetof(CUpti_PCSamplingConfigurationInfo, attributeData.workerThreadPeriodicSleepSpanData.workerThreadPeriodicSleepSpan) ==
+              offsetof(PcSamplingConfigInfo, data));
+static_assert(sizeof(decltype(CUpti_PCSamplingConfigurationInfo::attributeData.workerThreadPeriodicSleepSpanData)) ==
+              sizeof(uint32_t));
 static_assert(sizeof(CUpti_PCSamplingEnableParams) == sizeof(PcSamplingCtxParams));
 static_assert(sizeof(CUpti_PCSamplingDisableParams) == sizeof(PcSamplingCtxParams));
 static_assert(sizeof(CUpti_PCSamplingStartParams) == sizeof(PcSamplingCtxParams));

@@ -66,16 +66,16 @@ theorem set_two_branch (val : U64) (ptr : Bool) :
     exact (spec_ok (1#i32)).mpr
       ⟨Iff.intro (fun h0 => absurd h0 (by decide)) (fun hh => absurd hh.1 h), Or.inr rfl⟩
 
-theorem set_range_branch (val lo hi : U64) (hvlo : lo.val = 4096) (hvhi : hi.val = 1073741824) :
+theorem set_range_branch (val lo hi : U64) (hvlo : lo.val = 4096) :
     (if val ≥ lo then (do let _ ← ok hi; if val ≤ hi then ok 0#i32 else ok 1#i32) else ok 1#i32) ⦃ r =>
-      (r = 0#i32 ↔ 4096 ≤ val.val ∧ val.val ≤ 1073741824) ∧ (r = 0#i32 ∨ r = 1#i32) ⦄ := by
+      (r = 0#i32 ↔ 4096 ≤ val.val ∧ val.val ≤ hi.val) ∧ (r = 0#i32 ∨ r = 1#i32) ⦄ := by
   simp only [bind_ok]
   have h1 : (lo ≤ val) ↔ 4096 ≤ val.val := by rw [UScalar.le_equiv, hvlo]
-  have h2 : (val ≤ hi) ↔ val.val ≤ 1073741824 := by rw [UScalar.le_equiv, hvhi]
+  have h2 : (val ≤ hi) ↔ val.val ≤ hi.val := UScalar.le_equiv _ _
   by_cases hc : 4096 ≤ val.val
   · have hle : val ≥ lo := h1.mpr hc
     simp only [hle, ite_true]
-    by_cases hc2 : val.val ≤ 1073741824
+    by_cases hc2 : val.val ≤ hi.val
     · have h2' : val ≤ hi := h2.mpr hc2
       simp only [h2', ite_true]
       exact (spec_ok (0#i32)).mpr ⟨Iff.intro (fun _ => ⟨hc, hc2⟩) (fun _ => rfl), Or.inl rfl⟩
@@ -93,20 +93,24 @@ end PcSamplingProof
 namespace PcSamplingProof
 open pc
 
-theorem set_one_reduced (val : U64) :
-    (if val ≤ UScalar.cast UScalarTy.U64 core.num.U32.MAX then
-      (do let b ← pc_sampling_period_valid (UScalar.cast UScalarTy.U32 val)
-          if b = true then ok 0#i32 else ok 1#i32)
-      else ok 1#i32) ⦃ r =>
-        (r = 0#i32 ↔ 5 ≤ val.val ∧ val.val ≤ 31) ∧ (r = 0#i32 ∨ r = 1#i32) ⦄ := by
-  simpa only [lift, bind_ok] using set_one_branch val
-
 theorem set_range_branch0 (val : U64) :
     (if val ≥ 4096#u64 then (do let _ ← ok 1073741824#u64; if val ≤ 1073741824#u64 then ok 0#i32 else ok 1#i32) else ok 1#i32)
       ⦃ r => r = (if 4096 ≤ val.val ∧ val.val ≤ 1073741824 then 0#i32 else 1#i32) ⦄ := by
-  apply spec_mono (set_range_branch val 4096#u64 1073741824#u64 rfl rfl)
+  apply spec_mono (set_range_branch val 4096#u64 1073741824#u64 rfl)
   intro r hr
   by_cases hc : 4096 ≤ val.val ∧ val.val ≤ 1073741824
+  · have h0 : r = 0#i32 := hr.1.mpr hc
+    simp [h0, hc]
+  · have hr0 : r ≠ 0#i32 := fun h0 => hc (hr.1.mp h0)
+    have h1 : r = 1#i32 := by rcases hr.2 with h0 | h1; exact absurd h0 hr0; exact h1
+    simp [h1, hc]
+
+theorem set_hw_buf_branch0 (val : U64) :
+    (if val ≥ 4096#u64 then (do let _ ← ok 536870912#u64; if val ≤ 536870912#u64 then ok 0#i32 else ok 1#i32) else ok 1#i32)
+      ⦃ r => r = (if 4096 ≤ val.val ∧ val.val ≤ 536870912 then 0#i32 else 1#i32) ⦄ := by
+  apply spec_mono (set_range_branch val 4096#u64 536870912#u64 rfl)
+  intro r hr
+  by_cases hc : 4096 ≤ val.val ∧ val.val ≤ 536870912
   · have h0 : r = 0#i32 := hr.1.mpr hc
     simp [h0, hc]
   · have hr0 : r ≠ 0#i32 := fun h0 => hc (hr.1.mp h0)

@@ -15,7 +15,7 @@ import Rupti.Proofs.ProfilerFfi
 import Rupti.Proofs.CountersFfi
 import Rupti.Proofs.CuptiOps
 import Rupti.Proofs.ActivityConfig
-import Rupti.Proofs.PcSampling.StreamTop
+import Rupti.Proofs.PcSampling
 import Rupti.RuntimeOrder
 
 open Lean

@@ -225,7 +225,15 @@ pub fn pc_build_stall_mask(indices: &[u32]) -> Option<u32> {
 }
 
 /// Clamp and page-align a requested hardware DMA buffer size into safe bounds.
+/// The result is always `>= PC_HW_BUF_MIN`, `<= PC_HW_BUF_MAX`, page-aligned
+/// and 32-byte aligned. `page == 0` (no page size known) uses the
+/// `PC_HW_BUF_MIN` floor directly; a page that does not divide
+/// `PC_HW_BUF_MAX` rounds down from the cap instead of overflowing it.
+#[allow(clippy::manual_clamp)]
 pub fn pc_dma_buffer_bytes(requested: u64, page: u64, gb100: bool) -> u64 {
+    if page == 0 {
+        return PC_HW_BUF_MIN;
+    }
     let align = if page >= 4096 && page <= (1 << 20) {
         page
     } else {
@@ -245,15 +253,27 @@ pub fn pc_dma_buffer_bytes(requested: u64, page: u64, gb100: bool) -> u64 {
         requested
     };
     let rem = raw % align;
-    if rem == 0 {
+    let page_rounded = if rem == 0 {
         raw
+    } else if raw > PC_HW_BUF_MAX - (align - rem) {
+        // Rounding up would overflow the cap: round down from the cap
+        // to a page boundary instead.
+        PC_HW_BUF_MAX - (PC_HW_BUF_MAX % align)
     } else {
-        let bump = align - rem;
-        if raw > PC_HW_BUF_MAX - bump {
-            PC_HW_BUF_MAX - (PC_HW_BUF_MAX % align)
-        } else {
-            raw + bump
-        }
+        raw + (align - rem)
+    };
+    // The final value must also be 32-byte aligned (a page that is not a
+    // multiple of 32 cannot satisfy both, so 32-byte alignment wins and
+    // the floor/cap are 32-byte aligned by construction).
+    let aligned = page_rounded - (page_rounded % 32);
+    // `u64::clamp`/`max`/`min` are not in the extracted Ord surface, so
+    // spell the floor/cap as a plain conditional.
+    if aligned < PC_HW_BUF_MIN {
+        PC_HW_BUF_MIN
+    } else if aligned > PC_HW_BUF_MAX {
+        PC_HW_BUF_MAX
+    } else {
+        aligned
     }
 }
 
@@ -282,7 +302,7 @@ pub fn pc_validate_attr_set(attr: u32, val: u64, ptr_nonnull: bool) -> i32 {
             }
         }
         4 => {
-            if val >= PC_HW_BUF_MIN && val <= PC_SCRATCH_MAX {
+            if val >= PC_HW_BUF_MIN && val <= PC_HW_BUF_MAX {
                 0
             } else {
                 1
@@ -463,18 +483,29 @@ pub fn pc_bucket_slot(pc: u64, step: usize, cap: usize) -> usize {
     h.wrapping_add(step) % cap
 }
 
+/// Record outcome for [`pc_bucket_record`]: filtered-out sample, stored
+/// (existing or new bucket), or dropped because the bounded table probe
+/// limit was exhausted. Callers must count [`PC_RECORD_DROPPED`] results
+/// as dropped samples; filtered results are not drops.
+pub const PC_RECORD_FILTERED: u8 = 0;
+pub const PC_RECORD_STORED: u8 = 1;
+pub const PC_RECORD_DROPPED: u8 = 2;
+
 /// Open-addressed bounded aggregation of one decoded PC sample.
-/// Returns 0 if skipped/table full, 1 if an existing PC bucket was updated,
-/// or 2 if a new PC bucket was allocated.
+/// Returns [`PC_RECORD_FILTERED`] when the PC or stall reason is filtered
+/// out (or the table is empty), [`PC_RECORD_STORED`] when an existing PC
+/// bucket was updated or a new PC bucket was allocated, or
+/// [`PC_RECORD_DROPPED`] when the probe limit was exhausted without
+/// finding the PC or a free slot.
 pub fn pc_bucket_record(buckets: &mut [PcBucket], pc: u64, reason: u8, stall_mask: u32) -> u8 {
     let bit = pc_stall_mask_bit(reason as u32);
     if pc == 0 || bit == 0 || (stall_mask & bit) == 0 || buckets.is_empty() {
-        return 0;
+        return PC_RECORD_FILTERED;
     }
     let ridx = (reason as usize).wrapping_sub(1);
     let cap = buckets.len();
     if ridx >= PC_STALL_REASON_COUNT || cap == 0 {
-        return 0;
+        return PC_RECORD_FILTERED;
     }
     let limit = if cap < PC_PROBE_LIMIT {
         cap
@@ -491,7 +522,7 @@ pub fn pc_bucket_record(buckets: &mut [PcBucket], pc: u64, reason: u8, stall_mas
         if cur_pc == pc {
             buckets[idx].total = buckets[idx].total.saturating_add(1);
             buckets[idx].stalls[ridx] = buckets[idx].stalls[ridx].saturating_add(1);
-            return 1;
+            return PC_RECORD_STORED;
         }
         if cur_pc == 0 {
             buckets[idx] = PcBucket {
@@ -502,11 +533,11 @@ pub fn pc_bucket_record(buckets: &mut [PcBucket], pc: u64, reason: u8, stall_mas
                 stalls: [0; PC_STALL_REASON_COUNT],
             };
             buckets[idx].stalls[ridx] = 1;
-            return 2;
+            return PC_RECORD_STORED;
         }
         step += 1;
     }
-    0
+    PC_RECORD_DROPPED
 }
 
 /// Deterministic 64-bit FNV-1a hash used as the default cubin CRC when no

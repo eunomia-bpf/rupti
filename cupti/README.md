@@ -853,25 +853,25 @@ percentages and DRAM byte versus sector scaling. The inherited snapshot
 worker uses `pthread_join` without a timeout. Bounding that shutdown wait
 is a separate follow-up.
 
-The [verification results](../docs/verification.md) cover 674/674 core
-functions (940/940 including 266 loop definitions and bodies), with
-3,150 theorems across 30,883 audited declarations.
-Control-flow checks span 2,956 MIR bodies and 39,199 blocks in 48/48
-Rust files, with 1,274 `Requires` claims in 1,272 theorems.
-The [source budget](../tests/budget.sh) counts 38,146 production
-SLOC. The verified core accounts for 11,694 (30.66%) and the native
-TCB for 26,452 (69.34%). The latter includes 113 atomic adapter SLOC
-and 26,339 FFI/C SLOC (2,827 FFI, 23,295 CUPTI and 217 headers).
+The [verification results](../docs/verification.md) cover 675/675 core
+functions (945/945 including 270 loop definitions and bodies), with
+3,258 theorems across 31,659 audited declarations.
+Control-flow checks span 2,968 MIR bodies and 39,379 blocks in 48/48
+Rust files, with 1,295 `Requires` claims in 1,295 theorems.
+The [source budget](../tests/budget.sh) counts 38,297 production
+SLOC. The verified core accounts for 11,718 (30.60%) and the native
+TCB for 26,579 (69.40%). The latter includes 113 atomic adapter SLOC
+and 26,466 FFI/C SLOC (2,827 FFI, 23,422 CUPTI and 217 headers).
 The C ABI exports 62 functions, including all 48 baseline symbols.
-Each CUPTI profile exports 75. Both x86-64 profiles use 66 bytes of
+Each CUPTI profile exports 87. Both x86-64 profiles use 66 bytes of
 `PT_TLS` and 26,624 bytes of `.data`.
-Rust FFI and CUPTI contain 2,119 `unsafe` blocks and zero `transmute` uses.
+Rust FFI and CUPTI contain 2,133 `unsafe` blocks and zero `transmute` uses.
 Maximum cyclomatic complexity across production Rust is 20. In the core, `stream_start_slot_ops`
 scores 14, `start_attempt_ops` scores 18 and `discard_stream_backlog_ops` scores 12.
 
 ## Checks
 
-All 52 collector, 4 CUPTI and 91 standalone OpenRM tests pass.
+All 57 `cargo test --workspace` tests pass.
 The native suites pass 391/391 C ABI and DMA negative cases and 246/246
 cases for each of CUPTI 12 and 13. Each profile also passes six
 partial-provider teardown cases with zero unchecked stops.

@@ -254,9 +254,11 @@ pub extern "C" fn rupti_pc_stream_open(ordinal: u32, hw_buffer_bytes: usize) -> 
         if owner_matches(slot) {
             return -16;
         }
-        if slot.is_some() {
-            // Inherited from parent after fork: detach metadata without touching parent fds.
-            *slot = None;
+        if let Some(inherited) = slot.take() {
+            // Inherited from parent after fork: detach metadata without
+            // touching parent fds, but free the child's own partials
+            // mapping so the 32 KiB anonymous mapping is not leaked.
+            free_partials(inherited.partials);
         }
         let partials = alloc_partials();
         if partials.is_null() {

@@ -6640,3 +6640,250 @@ fn pc_stream_pagination_overflow_and_errors() {
     let d = DRIVER.take();
     assert_eq!(d.closed.len(), d.opened.len());
 }
+
+#[test]
+fn pc_stream_dma_ring_wraparound_decodes_in_order() {
+    let _guard = AUTO_ORD0_LOCK.lock().unwrap();
+    // Five Hopper packets: the first two live in the tail of the ring
+    // (written at buf_size - 64), the rest at the head. A drain that
+    // starts at offset 0 must cross the wrap and emit all five in
+    // packet order.
+    let mut pkts = Vec::new();
+    for p in 0..5u64 {
+        let s = encode_ampere_sample(0x5000_0000 + (p + 1) * 0x10, 18, 7, true);
+        pkts.push(pack_pc_packet(p as u32, false, &s));
+    }
+    DRIVER.replace(Driver {
+        card_info: true,
+        arch: 0x180,
+        impl_id: 0x0,
+        mode: 1,
+        gpc_mask: 1,
+        tpc_mask: 3,
+        dma_packets: pkts,
+        packets_before_wrap: 2,
+        ..Default::default()
+    });
+    assert_eq!(pc_stream_ffi::rupti_pc_stream_open(0, 4096), 0);
+    // Force `state.get` to the last 64 bytes of the 4096-byte ring:
+    // the start backlog ack advances `get` by 4032, leaving the
+    // mock's tail packets (written at buf_size - 64) next.
+    DRIVER.with_borrow_mut(|d| d.dma_avail = 4032);
+    assert_eq!(pc_stream_ffi::rupti_pc_stream_start(0), 0);
+    DRIVER.with_borrow_mut(|d| d.dma_avail = 160);
+    let mut out = [pc::Sample::default(); 8];
+    let mut count = 0usize;
+    let mut dropped = 0u64;
+    let mut overflow = -1i32;
+    assert_eq!(
+        unsafe {
+            pc_stream_ffi::rupti_pc_stream_drain(
+                0,
+                out.as_mut_ptr(),
+                out.len(),
+                &mut count,
+                &mut dropped,
+                &mut overflow,
+            )
+        },
+        0
+    );
+    // One drain spans the wrap: 2 tail packets then 3 head packets,
+    // in packet order.
+    assert_eq!((count, dropped, overflow), (5, 0, 0));
+    assert_eq!(out[0].pc, 0x5000_0010);
+    assert_eq!(out[1].pc, 0x5000_0020);
+    assert_eq!(out[2].pc, 0x5000_0030);
+    assert_eq!(out[4].pc, 0x5000_0050);
+    assert_eq!(pc_stream_ffi::rupti_pc_stream_close(0), 0);
+    let d = DRIVER.take();
+    assert_eq!(d.closed.len(), d.opened.len());
+}
+
+#[test]
+fn pc_stream_open_failure_cleans_up_each_stage() {
+    let _guard = AUTO_ORD0_LOCK.lock().unwrap();
+    let base = || Driver {
+        card_info: true,
+        arch: 0x180,
+        impl_id: 0x0,
+        mode: 1,
+        gpc_mask: 1,
+        tpc_mask: 3,
+        ..Default::default()
+    };
+    // rm_alloc_mem (class 0x3e) failure: client fds are released by
+    // open_device's close path and nothing is published.
+    DRIVER.replace(Driver {
+        fail_class: 0x3e,
+        ..base()
+    });
+    assert_ne!(pc_stream_ffi::rupti_pc_stream_open(0, 4096), 0);
+    assert_eq!(pc_stream_ffi::rupti_pc_stream_start(0), -19);
+    DRIVER.with_borrow(|d| {
+        assert_eq!(d.closed.len(), d.opened.len());
+        assert_eq!(d.mapped, 0);
+    });
+    // pm_start failure: inject an RM status failure on the start step
+    // (0xb0cc0105 / 0xb0cc0101 family) via fail_release on the first
+    // start control.
+    DRIVER.replace(Driver {
+        fail_release: 0xb0cc0105,
+        ..base()
+    });
+    assert_ne!(pc_stream_ffi::rupti_pc_stream_open(0, 4096), 0);
+    assert_eq!(pc_stream_ffi::rupti_pc_stream_start(0), -19);
+    DRIVER.with_borrow(|d| {
+        assert_eq!(d.closed.len(), d.opened.len());
+        assert_eq!(d.mapped, 0);
+        assert_eq!(d.unmapped, 0);
+    });
+    // rm_map failure: the channel is stopped and fds released.
+    DRIVER.replace(Driver {
+        map_status: 0x56,
+        ..base()
+    });
+    assert_ne!(pc_stream_ffi::rupti_pc_stream_open(0, 4096), 0);
+    assert_eq!(pc_stream_ffi::rupti_pc_stream_start(0), -19);
+    DRIVER.with_borrow(|d| {
+        assert_eq!(d.closed.len(), d.opened.len());
+        assert_eq!(d.mapped, d.unmapped + 1);
+    });
+}
+
+#[test]
+fn pc_stream_overflow_ack_failure_preserves_get() {
+    let _guard = AUTO_ORD0_LOCK.lock().unwrap();
+    let s1 = encode_ampere_sample(0x6000_0010, 18, 7, true);
+    let pkt1 = pack_pc_packet(0, false, &s1);
+    DRIVER.replace(Driver {
+        card_info: true,
+        arch: 0x180,
+        impl_id: 0x0,
+        mode: 1,
+        gpc_mask: 1,
+        tpc_mask: 3,
+        dma_packets: vec![pkt1],
+        ..Default::default()
+    });
+    assert_eq!(pc_stream_ffi::rupti_pc_stream_open(0, 4096), 0);
+    assert_eq!(pc_stream_ffi::rupti_pc_stream_start(0), 0);
+    DRIVER.with_borrow_mut(|d| {
+        d.dma_overflow = true;
+        d.dma_avail = 32;
+        d.ack_error = -16;
+    });
+    let mut out = [pc::Sample::default(); 4];
+    let mut count = 0usize;
+    let mut dropped = 0u64;
+    let mut overflow = -1i32;
+    // Overflow ack fails: drain returns the ack error, `state.get`
+    // must not advance (the mock's failed ack leaves dma_avail
+    // untouched, so the same 32 bytes are still next).
+    assert_eq!(
+        unsafe {
+            pc_stream_ffi::rupti_pc_stream_drain(
+                0,
+                out.as_mut_ptr(),
+                out.len(),
+                &mut count,
+                &mut dropped,
+                &mut overflow,
+            )
+        },
+        -16
+    );
+    // Clear overflow and drain normally: decoding the packet at
+    // offset 0 proves `state.get` stayed at 0 despite the failed ack.
+    DRIVER.with_borrow_mut(|d| {
+        d.dma_overflow = false;
+        d.dma_avail = 32;
+    });
+    assert_eq!(
+        unsafe {
+            pc_stream_ffi::rupti_pc_stream_drain(
+                0,
+                out.as_mut_ptr(),
+                out.len(),
+                &mut count,
+                &mut dropped,
+                &mut overflow,
+            )
+        },
+        0
+    );
+    assert_eq!((count, dropped, overflow), (1, 0, 0));
+    assert_eq!(out[0].pc, 0x6000_0010);
+    assert_eq!(pc_stream_ffi::rupti_pc_stream_close(0), 0);
+    let d = DRIVER.take();
+    assert_eq!(d.closed.len(), d.opened.len());
+}
+
+#[test]
+fn pc_stream_normal_drain_ack_failure_preserves_partials() {
+    let _guard = AUTO_ORD0_LOCK.lock().unwrap();
+    // Blackwell sample split across two packets (13 + 5 bytes): the
+    // first drain completes the first packet and leaves a partial
+    // sample in the partials table, then the ack fails. The retry
+    // must emit both samples exactly once, identically.
+    let s1 = encode_blackwell_sample(0x2000_0100, 17, 0x2a, true);
+    let s2 = encode_blackwell_sample(0x2000_0200, 8, 0x15, false);
+    let mut combined = [0u8; 18];
+    combined[..9].copy_from_slice(&s1);
+    combined[9..18].copy_from_slice(&s2);
+    let pkt1 = pack_pc_packet(2, false, &combined[..13]);
+    let pkt2 = pack_pc_packet(2, false, &combined[13..18]);
+    DRIVER.replace(Driver {
+        card_info: true,
+        arch: 0x1b0,
+        impl_id: 0x2,
+        mode: 1,
+        gpc_mask: 0x0f,
+        tpc_mask: 0xff,
+        dma_packets: vec![pkt1, pkt2],
+        ..Default::default()
+    });
+    assert_eq!(pc_stream_ffi::rupti_pc_stream_open(0, 8 << 20), 0);
+    assert_eq!(pc_stream_ffi::rupti_pc_stream_start(0), 0);
+    DRIVER.with_borrow_mut(|d| {
+        d.dma_avail = 64;
+        d.ack_error = -16;
+    });
+    let mut out = [pc::Sample::default(); 8];
+    let mut count = 0usize;
+    let mut dropped = 0u64;
+    let mut overflow = -1i32;
+    let rc = unsafe {
+        pc_stream_ffi::rupti_pc_stream_drain(
+            0,
+            out.as_mut_ptr(),
+            out.len(),
+            &mut count,
+            &mut dropped,
+            &mut overflow,
+        )
+    };
+    assert_eq!(rc, -16);
+    // Retry with the ack healthy: both samples, in order, no dupes.
+    DRIVER.with_borrow_mut(|d| d.dma_avail = 64);
+    assert_eq!(
+        unsafe {
+            pc_stream_ffi::rupti_pc_stream_drain(
+                0,
+                out.as_mut_ptr(),
+                out.len(),
+                &mut count,
+                &mut dropped,
+                &mut overflow,
+            )
+        },
+        0
+    );
+    assert_eq!((count, dropped, overflow), (2, 0, 0));
+    assert_eq!((out[0].pc, out[0].key, out[0].wave, out[0].active, out[0].reason), (0x2000_0100, 17, 0x2a, true, 1));
+    assert_eq!((out[1].pc, out[1].key, out[1].wave, out[1].active, out[1].reason), (0x2000_0200, 8, 0x15, false, 4));
+    assert_eq!(pc_stream_ffi::rupti_pc_stream_stop(0), 0);
+    assert_eq!(pc_stream_ffi::rupti_pc_stream_close(0), 0);
+    let d = DRIVER.take();
+    assert_eq!(d.closed.len(), d.opened.len());
+}

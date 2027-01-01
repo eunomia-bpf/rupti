@@ -13,7 +13,7 @@ def setRef (attr : U32) (val : U64) (ptr : Bool) : I32 :=
   | 1#uscalar => if 5 ≤ val.val ∧ val.val ≤ 31 then 0#i32 else 1#i32
   | 2#uscalar => if val.val > 0 ∧ ptr then 0#i32 else 1#i32
   | 3#uscalar => if 4096 ≤ val.val ∧ val.val ≤ 1073741824 then 0#i32 else 1#i32
-  | 4#uscalar => if 4096 ≤ val.val ∧ val.val ≤ 1073741824 then 0#i32 else 1#i32
+  | 4#uscalar => if 4096 ≤ val.val ∧ val.val ≤ 536870912 then 0#i32 else 1#i32
   | 5#uscalar => if val.val = 1 ∨ val.val = 2 then 0#i32 else 1#i32
   | 6#uscalar => if val.val ≤ 1 then 0#i32 else 1#i32
   | 7#uscalar => if val.val = 1 then 0#i32 else 1#i32
@@ -33,11 +33,6 @@ theorem set_two_reduced0 (val : U64) (ptr : Bool) :
     (if val > 0#u64 then if ptr = true then ok 0#i32 else ok 1#i32 else ok 1#i32) ⦃ r =>
       (r = 0#i32 ↔ val.val > 0 ∧ ptr = true) ∧ (r = 0#i32 ∨ r = 1#i32) ⦄ :=
   set_two_branch val ptr
-
-theorem set_range_reduced0 (val : U64) :
-    (if val ≥ 4096#u64 then if val ≤ 1073741824#u64 then ok 0#i32 else ok 1#i32 else ok 1#i32)
-      ⦃ r => r = (if 4096 ≤ val.val ∧ val.val ≤ 1073741824 then 0#i32 else 1#i32) ⦄ := by
-  simpa only [lift, bind_ok] using set_range_branch0 val
 
 theorem set_mode_branch0 (val : U64) :
     (if val = UScalar.cast UScalarTy.U64 1#u32 then ok 0#i32
@@ -147,12 +142,12 @@ theorem attr_set_spec (attr : U32) (val : U64) (ptr : Bool) :
     have hv : setRef (3#32#uscalar : U32) val ptr = if 4096 ≤ val.val ∧ val.val ≤ 1073741824 then 0#i32 else 1#i32 := rfl
     rw [hv]; exact hr
   case h_4 =>
-    simp only [PC_HW_BUF_MIN, PC_SCRATCH_MIN, PC_SCRATCH_MAX_exact, bind_ok]
-    have h := set_range_branch0 val
+    simp only [PC_HW_BUF_MIN, PC_HW_BUF_MAX_exact, bind_ok]
+    have h := set_hw_buf_branch0 val
     simp only [bind_ok] at h
     refine spec_mono h ?_
     intro r hr
-    have hv : setRef (4#32#uscalar : U32) val ptr = if 4096 ≤ val.val ∧ val.val ≤ 1073741824 then 0#i32 else 1#i32 := rfl
+    have hv : setRef (4#32#uscalar : U32) val ptr = if 4096 ≤ val.val ∧ val.val ≤ 536870912 then 0#i32 else 1#i32 := rfl
     rw [hv]; exact hr
   case h_5 =>
     simp only [PC_MODE_CONTINUOUS, PC_MODE_SERIALIZED, lift, bind_ok]

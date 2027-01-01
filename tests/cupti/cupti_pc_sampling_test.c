@@ -297,25 +297,26 @@ static void test_continuous_pagination_and_disable_drain(void) {
     };
     PcSamplingGetDataParams gdp = {sizeof gdp, NULL, ctx, &data};
 
-    // Page 1: 2 of 3 unique PCs, remaining = 1.
+    // Page 1: 2 of 3 unique PCs emitted, but totalNumPcs is the
+    // session total (3) and remaining = 1.
     assert(cuptiPCSamplingGetData(&gdp) == 0);
     assert(data.totalSamples == 6);
-    assert(data.totalNumPcs == 2);
+    assert(data.totalNumPcs == 3);
     assert(data.remainingNumPcs == 1);
     assert(data.hardwareBufferFull == 0);
 
     uint64_t seen_pcs[3] = {0};
     uint32_t seen_totals[3] = {0};
-    for (size_t i = 0; i < data.totalNumPcs; ++i) {
+    for (size_t i = 0; i < data.collectNumPcs; ++i) {
         seen_pcs[i] = page_pcs[i].pcOffset;
         assert(page_pcs[i].functionName && strcmp(page_pcs[i].functionName, "<gpu_pc>") == 0);
         for (size_t s = 0; s < page_pcs[i].stallReasonCount; ++s)
             seen_totals[i] += page_stalls[i][s].samples;
     }
 
-    // Page 2: remaining 1 PC, remaining = 0 (and resets buckets cleanly).
+    // Page 2: remaining 1 PC, total stays 3, remaining = 0.
     assert(cuptiPCSamplingGetData(&gdp) == 0);
-    assert(data.totalNumPcs == 1);
+    assert(data.totalNumPcs == 3);
     assert(data.remainingNumPcs == 0);
     seen_pcs[2] = page_pcs[0].pcOffset;
     for (size_t s = 0; s < page_pcs[0].stallReasonCount; ++s)
@@ -352,6 +353,129 @@ static void test_continuous_pagination_and_disable_drain(void) {
     assert(final_buf.totalNumPcs == 1 && final_pcs[0].pcOffset == 0x6000);
     mock_stats(&opens, &starts, &stops, &closes, &last_buf);
     assert(closes == opens);
+}
+
+static void test_enable_failure_no_poison_and_null_ctx(void) {
+    mock_reset();
+    void *ctx = (void *)0x44440;
+    PcSamplingCtxParams cp = {sizeof cp, NULL, ctx};
+
+    // Backend open failure must not claim a slot: a following Enable
+    // on the same ctx succeeds instead of failing with INVALID_OPERATION.
+    mock_set_open_rc(-EACCES);
+    assert(cuptiPCSamplingEnable(&cp) == 35);
+    assert(cuptiPCSamplingEnable(&cp) == 0);
+    assert(cuptiPCSamplingDisable(&cp) == 0);
+
+    // Null ctx resolves through current_context() (no registered
+    // context in the harness) to a non-zero dangling key: Enable
+    // succeeds with ordinal 0, and a second distinct Enable on the
+    // same resolved key is a duplicate.
+    PcSamplingCtxParams null_cp = {sizeof null_cp, NULL, NULL};
+    assert(cuptiPCSamplingEnable(&null_cp) == 0);
+    assert(cuptiPCSamplingEnable(&null_cp) == 7);
+    assert(cuptiPCSamplingDisable(&null_cp) == 0);
+}
+
+static void test_set_config_atomic_rollback(void) {
+    mock_reset();
+    void *ctx = (void *)0x55550;
+    PcSamplingCtxParams cp = {sizeof cp, NULL, ctx};
+    assert(cuptiPCSamplingEnable(&cp) == 0);
+
+    // Batch: valid period change followed by an invalid attribute.
+    PcSamplingConfigInfo batch[2];
+    memset(batch, 0, sizeof batch);
+    batch[0].attributeType = 1;
+    batch[0].data[0] = 20;
+    batch[1].attributeType = 1;
+    batch[1].data[0] = 4; // period below the valid range
+    PcSamplingConfigParams sp = {sizeof sp, NULL, ctx, 2, batch};
+    assert(cuptiPCSamplingSetConfigurationAttribute(&sp) == 1);
+    assert(batch[0].attributeStatus == 0);
+    assert(batch[1].attributeStatus == 1);
+
+    // The valid first attribute must NOT have been committed.
+    PcSamplingConfigInfo q = {.attributeType = 1};
+    PcSamplingConfigParams qp = {sizeof qp, NULL, ctx, 1, &q};
+    assert(cuptiPCSamplingGetConfigurationAttribute(&qp) == 0);
+    assert((uint32_t)q.data[0] == 12);
+
+    // The rejected batch must not have stopped, restarted, or
+    // reopened the stream (Enable opens it; start is lazy).
+    int opens = 0, starts = 0, stops = 0, closes = 0;
+    size_t last_buf = 0;
+    mock_stats(&opens, &starts, &stops, &closes, &last_buf);
+    assert(opens == 1 && starts == 0 && stops == 0 && closes == 0);
+
+    assert(cuptiPCSamplingDisable(&cp) == 0);
+}
+
+static void test_stall_mask_change_clears_stale_reasons(void) {
+    mock_reset();
+    void *ctx = (void *)0x66660;
+    PcSamplingCtxParams cp = {sizeof cp, NULL, ctx};
+    assert(cuptiPCSamplingEnable(&cp) == 0);
+
+    uint32_t reasons1[3] = {1, 4, 8};
+    PcSamplingConfigInfo set1 = {.attributeType = 2,
+                                .data = {3, (uintptr_t)reasons1, 0}};
+    PcSamplingConfigParams sp = {sizeof sp, NULL, ctx, 1, &set1};
+    assert(cuptiPCSamplingSetConfigurationAttribute(&sp) == 0);
+
+    PcSamplingStallReason sr[1][12];
+    PcSamplingPCData pcs[1];
+    memset(pcs, 0, sizeof pcs);
+    pcs[0].size = sizeof pcs[0];
+    pcs[0].stallReason = sr[0];
+    PcSamplingData data = {.size = sizeof data, .collectNumPcs = 1, .pPcData = pcs};
+    PcSamplingGetDataParams gdp = {sizeof gdp, NULL, ctx, &data};
+
+    mock_push(0x9000, 18, 1, 1, 1);
+    mock_push(0x9000, 9, 2, 1, 4);
+    assert(cuptiPCSamplingGetData(&gdp) == 0);
+    assert(data.totalNumPcs == 1 && pcs[0].stallReasonCount == 2);
+
+    // Narrow the mask to reason 1 only: previously collected reason-4
+    // counts must not leak into the next GetData.
+    uint32_t reasons2[1] = {1};
+    PcSamplingConfigInfo set2 = {.attributeType = 2,
+                                .data = {1, (uintptr_t)reasons2, 0}};
+    sp.pPCSamplingConfigurationInfo = &set2;
+    assert(cuptiPCSamplingSetConfigurationAttribute(&sp) == 0);
+    assert(cuptiPCSamplingGetData(&gdp) == 0);
+    assert(data.totalNumPcs == 0);
+
+    assert(cuptiPCSamplingDisable(&cp) == 0);
+}
+
+static void test_finalize_does_not_write_freed_data_buf(void) {
+    mock_reset();
+    void *ctx = (void *)0x77770;
+    PcSamplingCtxParams cp = {sizeof cp, NULL, ctx};
+    assert(cuptiPCSamplingEnable(&cp) == 0);
+
+    PcSamplingStallReason *sr = malloc(sizeof *sr * 12);
+    PcSamplingPCData *pcs = malloc(sizeof *pcs);
+    assert(sr && pcs);
+    memset(pcs, 0, sizeof *pcs);
+    pcs->size = sizeof *pcs;
+    pcs->stallReason = sr;
+    PcSamplingData *buf = malloc(sizeof *buf);
+    assert(buf);
+    *buf = (PcSamplingData){.size = sizeof *buf, .collectNumPcs = 1, .pPcData = pcs};
+
+    PcSamplingConfigInfo set8 = {.attributeType = 8, .data = {(uintptr_t)buf, 0, 0}};
+    PcSamplingConfigParams sp = {sizeof sp, NULL, ctx, 1, &set8};
+    assert(cuptiPCSamplingSetConfigurationAttribute(&sp) == 0);
+
+    mock_push(0xA000, 18, 1, 1, 1);
+    // Free the caller buffer before cuptiFinalize: teardown must not
+    // write into it (would segfault or corrupt the heap).
+    free(buf);
+    free(pcs);
+    free(sr);
+    assert(cuptiFinalize() == 0);
 }
 
 static void test_start_stop_ranges(void) {
@@ -458,6 +582,10 @@ int main(void) {
     load_mock();
     test_stall_reasons();
     test_continuous_pagination_and_disable_drain();
+    test_enable_failure_no_poison_and_null_ctx();
+    test_set_config_atomic_rollback();
+    test_stall_mask_change_clears_stale_reasons();
+    test_finalize_does_not_write_freed_data_buf();
     test_start_stop_ranges();
     test_cubin_crc_legacy_and_finalize();
     printf("CUPTI PC Sampling (CUDA %d): ALL PASSED\n", PROFILE);
