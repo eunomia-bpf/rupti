@@ -38,13 +38,13 @@ theorem pc_start_begin_before_claim :
   requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 41, 42, 43, 44] (by decide +kernel) (by decide +kernel)
 theorem pc_stop_begin_before_claim :
     Requires «cupti_pc_sampling_rs_pc_stop» 9 "rupti_cupti::pc_sampling::claim_existing" "rupti_cupti::ffi::begin" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 37, 38, 39, 40] (by decide +kernel) (by decide +kernel)
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 38, 39, 40, 41, 42, 43] (by decide +kernel) (by decide +kernel)
 theorem pc_get_config_begin_before_claim :
     Requires «cupti_pc_sampling_rs_pc_get_config» 15 "rupti_cupti::pc_sampling::claim_existing" "rupti_cupti::ffi::begin" :=
   requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 47, 48, 49, 50, 51, 52, 53, 54] (by decide +kernel) (by decide +kernel)
-theorem pc_get_config_claimed_releases_busy {trace} (path : Walk «cupti_pc_sampling_rs_pc_get_config» 17 trace 39) :
-    ∃ b ∈ trace, ((b.event == "core::sync::atomic::store" && containsOperand "(*slot).busy" b && containsOperand "const false" b) || b.next == [39, 43]) = true :=
-  precedes_by_pred _ (fun b => (b.event == "core::sync::atomic::store" && containsOperand "(*slot).busy" b && containsOperand "const false" b) || b.next == [39, 43]) _ 17 [17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 38, 43, 44, 54] (by decide +kernel) path
+theorem pc_get_config_claimed_releases_busy {trace} (path : Walk «cupti_pc_sampling_rs_pc_get_config» 17 trace 36) :
+    ∃ b ∈ trace, b.event == "core::sync::atomic::store" && containsOperand "(*slot).busy" b && containsOperand "const false" b :=
+  precedes_by_pred _ (fun b => b.event == "core::sync::atomic::store" && containsOperand "(*slot).busy" b && containsOperand "const false" b) _ 17 [17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 43, 44, 54] (by decide +kernel) path
 theorem pc_get_data_begin_before_claim :
     Requires «cupti_pc_sampling_rs_pc_get_data» 27 "rupti_cupti::pc_sampling::claim_existing" "rupti_cupti::ffi::begin" :=
   requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 58, 59, 60, 61, 62, 63, 64, 65, 66] (by decide +kernel) (by decide +kernel)
@@ -95,8 +95,8 @@ theorem pc_enable_error_ctx_prepare :
     blockMatches «cupti_pc_sampling_rs_pc_enable» 44 "core::ptr::null_mut" [45, 61] ["(*slot).ctx"] := by
   decide +kernel
 theorem pc_claim_new_releases_table_lock {trace} (path : Walk «cupti_pc_sampling_claim_new» 3 trace 42) :
-    ∃ b ∈ trace, ((b.event == "Drop" || b.event == "core::mem::drop") && containsOperand "TableLockGuard" b) :=
-  precedes_by_pred _ (fun b => (b.event == "Drop" || b.event == "core::mem::drop") && containsOperand "TableLockGuard" b) _ 3 [3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 20, 21, 22, 23, 24, 25, 26, 27, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 43] (by decide +kernel) path
+    ∃ b ∈ trace, ((b.event == "Drop" || b.event == "core::mem::drop") && containsOperand "TableLockGuard" b && !containsOperand "Option::drop_glue" b) :=
+  precedes_by_pred _ (fun b => (b.event == "Drop" || b.event == "core::mem::drop") && containsOperand "TableLockGuard" b && !containsOperand "Option::drop_glue" b) _ 3 [3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 20, 21, 22, 23, 24, 25, 26, 27, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 43] (by decide +kernel) path
 theorem pc_disable_claimed_releases_busy {trace} (path : Walk «cupti_pc_sampling_rs_pc_disable» 11 trace 15) :
     ∃ b ∈ trace, b.event == "core::sync::atomic::store" && containsOperand "(*slot).busy" b && containsOperand "const false" b :=
   precedes_by_pred _ (fun b => b.event == "core::sync::atomic::store" && containsOperand "(*slot).busy" b && containsOperand "const false" b) _ 11 [11, 12, 20, 21, 27] (by decide +kernel) path
@@ -106,9 +106,9 @@ theorem pc_set_config_claimed_releases_busy {trace} (path : Walk «cupti_pc_samp
 theorem pc_start_claimed_releases_busy {trace} (path : Walk «cupti_pc_sampling_rs_pc_start» 11 trace 32) :
     ∃ b ∈ trace, b.event == "core::sync::atomic::store" && containsOperand "(*slot).busy" b && containsOperand "const false" b :=
   precedes_by_pred _ (fun b => b.event == "core::sync::atomic::store" && containsOperand "(*slot).busy" b && containsOperand "const false" b) _ 11 [11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 37, 38, 44] (by decide +kernel) path
-theorem pc_stop_claimed_releases_busy {trace} (path : Walk «cupti_pc_sampling_rs_pc_stop» 11 trace 28) :
+theorem pc_stop_claimed_releases_busy {trace} (path : Walk «cupti_pc_sampling_rs_pc_stop» 11 trace 29) :
     ∃ b ∈ trace, b.event == "core::sync::atomic::store" && containsOperand "(*slot).busy" b && containsOperand "const false" b :=
-  precedes_by_pred _ (fun b => b.event == "core::sync::atomic::store" && containsOperand "(*slot).busy" b && containsOperand "const false" b) _ 11 [11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 33, 34, 40] (by decide +kernel) path
+  precedes_by_pred _ (fun b => b.event == "core::sync::atomic::store" && containsOperand "(*slot).busy" b && containsOperand "const false" b) _ 11 [11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 36, 37, 43] (by decide +kernel) path
 theorem pc_get_data_claimed_releases_busy {trace} (path : Walk «cupti_pc_sampling_rs_pc_get_data» 29 trace 50) :
     ∃ b ∈ trace, b.event == "core::sync::atomic::store" && containsOperand "(*slot).busy" b && containsOperand "const false" b :=
   precedes_by_pred _ (fun b => b.event == "core::sync::atomic::store" && containsOperand "(*slot).busy" b && containsOperand "const false" b) _ 29 [29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 54, 55, 66] (by decide +kernel) path
@@ -118,9 +118,9 @@ theorem pc_cleanup_teardown_releases_busy {trace} (path : Walk «cupti_pc_sampli
 theorem pc_get_cubin_crc_callback_before_errno_restore {trace} (path : Walk «cupti_pc_sampling_rs_get_cubin_crc» 19 trace 21) :
     ∃ b ∈ trace, b.event == "Drop" && containsOperand "_saved" b :=
   precedes_by_pred _ (fun b => b.event == "Drop" && containsOperand "_saved" b) _ 19 [19, 20, 22] (by decide +kernel) path
-theorem pc_stream_drain_valid_before_access {trace} (path : Walk «pc_stream_ffi_rupti_pc_stream_drain» 0 trace 12) :
-    ∃ b ∈ trace, (b.event == "rupti::common::valid" || b.next == [12]) = true :=
-  precedes_by_pred _ (fun b => b.event == "rupti::common::valid" || b.next == [12]) _ 0 [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 14, 15, 16, 17, 18, 19] (by decide +kernel) path
+theorem pc_stream_drain_valid_before_access :
+    Requires «pc_stream_ffi_rupti_pc_stream_drain» 12 "rupti::pc_stream_ffi::access_pc" "rupti::common::valid" :=
+  requires_of_cut _ _ _ _ [0] (by decide +kernel) (by decide +kernel)
 theorem pc_enable_claim_new_block :
     blockMatches «cupti_pc_sampling_rs_pc_enable» 11 "rupti_cupti::pc_sampling::claim_new" [12, 61] ["claim_new(move _22)", "_21 = claim"] := by
   decide +kernel
@@ -146,7 +146,7 @@ theorem pc_start_busy_release_block :
     blockMatches «cupti_pc_sampling_rs_pc_start» 29 "core::sync::atomic::store" [30, 37] ["&(*slot).busy", "const false"] := by
   decide +kernel
 theorem pc_stop_busy_release_block :
-    blockMatches «cupti_pc_sampling_rs_pc_stop» 25 "core::sync::atomic::store" [26, 33] ["&(*slot).busy", "const false"] := by
+    blockMatches «cupti_pc_sampling_rs_pc_stop» 28 "core::sync::atomic::store" [29, 36] ["&(*slot).busy", "const false"] := by
   decide +kernel
 theorem pc_get_data_busy_release_block :
     blockMatches «cupti_pc_sampling_rs_pc_get_data» 46 "core::sync::atomic::store" [47, 54] ["&(*slot).busy", "const false"] := by

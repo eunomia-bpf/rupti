@@ -166,18 +166,17 @@ theorem drain_loop1_body_spec (saved_partials : Slice pc.Partial)
 
 theorem drain_loop1_restore_spec (partials : Slice pc.Partial)
     (saved_partials : Slice pc.Partial) (n : Usize)
-    (hplen : n.val ≤ partials.length) (hlen : n.val ≤ saved_partials.length)
-    (hpoint : ∀ j : Usize, j.val < n.val → saved_partials.val[j.val]? = partials.val[j.val]?) :
+    (hplen : n.val ≤ partials.length) (hlen : n.val ≤ saved_partials.length) :
     pc_stream_drain_ops_loop1 partials saved_partials n 0#usize ⦃ r =>
       r.length = partials.length ∧
-      ∀ j : Usize, j.val < n.val → r.val[j.val]? = partials.val[j.val]? ∧
-        ∀ j' : Usize, n.val ≤ j'.val → j'.val < partials.length →
-          r.val[j'.val]? = partials.val[j'.val]? ⦄ := by
+      ∀ j : Usize, j.val < n.val → r.val[j.val]? = saved_partials.val[j.val]? ⦄ := by
   unfold pc_stream_drain_ops_loop1
   apply loop.spec_decr_nat (fun s => n.val - s.2.val)
     (fun s => s.2.val ≤ n.val ∧ s.1.length = partials.length ∧
-      (∀ j : Usize, j.val < s.2.val → s.1.val[j.val]? = saved_partials.val[j.val]?) ∧
-      (∀ j : Usize, s.2.val ≤ j.val → s.1.val[j.val]? = partials.val[j.val]?))
+      (∀ j : Usize, j.val < s.2.val → j.val < n.val →
+        s.1.val[j.val]? = saved_partials.val[j.val]?) ∧
+      (∀ j : Usize, s.2.val ≤ j.val → j.val < partials.length →
+        s.1.val[j.val]? = partials.val[j.val]?))
   · rintro ⟨ps, kk⟩ ⟨hkn0, hlen0, hdone, htail⟩
     have hkn : kk.val ≤ n.val := by simpa using hkn0
     apply spec_mono (drain_loop1_body_spec saved_partials ps n kk hkn
@@ -188,49 +187,45 @@ theorem drain_loop1_restore_spec (partials : Slice pc.Partial)
       dsimp only at hr ⊢
       obtain ⟨hr_eq, hge⟩ := hr
       subst hr_eq
-      have hge' : n.val ≤ kk.val := hge
-      refine ⟨hlen0, fun j hj => ?_⟩
-      have hjk : j.val < kk.val ∨ kk.val ≤ j.val := by omega
-      rcases hjk with hjk | hjk
-      · refine ⟨?_, fun j' hj' hjl => htail j' (by omega)⟩
-        rw [hdone j hjk]
-        exact hpoint j hj
-      · exact ⟨htail j hjk, fun j' hj' hjl => htail j' (by omega)⟩
+      refine ⟨hlen0, fun j hj => hdone j (by show j.val < kk.val; omega) hj⟩
     | cont y =>
       dsimp only at hr ⊢
       obtain ⟨hbound, hset, hkk, hik⟩ := hr
       refine ⟨⟨?_, ?_, ?_, ?_⟩, ?_⟩
       · rw [hkk]; omega
       · rw [hset, Slice.set_length]; exact hlen0
-      · intro j hj
+      · intro j hj hjn
         rw [hkk] at hj
         rw [hset, Slice.set_val_eq]
-        have hlen0' : ps.length = partials.length := hlen0
         by_cases hjeq : j.val = kk.val
         · have hjk : j = kk := by
             unfold UScalar.val at hjeq
             have hbv : j.bv = kk.bv := BitVec.toNat_inj.mp hjeq
             cases j <;> cases kk <;> simp_all
+          have hlt : j.val < ps.length := by
+            rw [hjeq, hlen0]
+            omega
           subst hjk
-          have hlt : j.val < ps.length := by omega
           rw [List.getElem?_set_self hlt, List.getElem?_eq_getElem hbound]
         · rw [List.getElem?_set_ne (fun hh => hjeq hh.symm)]
           exact hdone j (by
-            have hjk : j.val < (ps, kk).2.val := by
-              show j.val < kk.val; omega
-            exact hjk)
-      · intro j hj
+            show j.val < kk.val
+            omega) hjn
+      · intro j hj hjl
         rw [hkk] at hj
         rw [hset, Slice.set_val_eq]
         by_cases hjeq : j.val = kk.val
-        · exfalso; omega
+        · exfalso
+          have h1 : kk.val + 1 ≤ j.val := hj
+          omega
         · rw [List.getElem?_set_ne (fun hh => hjeq hh.symm)]
           exact htail j (by
-            have hjk : (ps, kk).2.val ≤ j.val := by
-              show kk.val ≤ j.val; omega
-            exact hjk)
+            show kk.val ≤ j.val
+            omega) hjl
       · rw [hkk]; omega
-  · exact ⟨Nat.zero_le _, rfl, fun j hj => by simp at hj, fun j _ => rfl⟩
+  · refine ⟨Nat.zero_le _, rfl, fun j hj _ => by simp at hj, ?_⟩
+    intro j _ _
+    rfl
 
 theorem drain_loop1_len (saved_partials : Slice pc.Partial)
     (partials : Slice pc.Partial) (n : Usize)
@@ -375,11 +370,6 @@ theorem drain_pm_update_err {O : Type} (inst : PcStreamOs O) (os : O)
   simp only [ite_true]
   exact (spec_ok _).mpr ⟨hrc', rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
-theorem reset_partials_true (partials : Slice pc.Partial) :
-    reset_partials partials ⦃ _ => True ⦄ := by
-  apply spec_mono (reset_partials_len partials) ?_
-  intro _ _; trivial
-
 theorem drain_overflow_ack {O : Type} (inst : PcStreamOs O) (os : O)
     (st : PcStreamState) (partials : Slice pc.Partial)
     (saved_partials : Slice pc.Partial) (out : Slice pc.Sample)
@@ -428,7 +418,7 @@ theorem drain_overflow_ack {O : Type} (inst : PcStreamOs O) (os : O)
   simp only [ite_false]
   rw [show (cursor1.overflow != 0#u8) = true from by rw [hover]; decide]
   simp only [ite_true]
-  apply spec_bind (reset_partials_true partials) ?_
+  apply spec_bind (reset_partials_len partials) ?_
   intro partials1 _
   by_cases hav : cursor1.available > st.buf_size
   · simp only [hav, ite_true, bind_ok]
@@ -543,7 +533,7 @@ theorem drain_overflow_ack_err {O : Type} (inst : PcStreamOs O) (os : O)
   simp only [ite_false]
   rw [show (cursor1.overflow != 0#u8) = true from by rw [hover]; decide]
   simp only [ite_true]
-  apply spec_bind (reset_partials_true partials) ?_
+  apply spec_bind (reset_partials_len partials) ?_
   intro partials1 _
   by_cases hav : cursor1.available > st.buf_size
   · simp only [hav, ite_true, bind_ok]
@@ -1166,11 +1156,6 @@ theorem drain_span_none {O : Type} (inst : PcStreamOs O) (os : O)
   rw [ho]
   exact (spec_ok _).mpr ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
-theorem pc_is_blackwell_spec (v : pma.Variant) :
-    pc.pc_is_blackwell v ⦃ _ => True ⦄ := by
-  unfold pc.pc_is_blackwell
-  split <;> exact (spec_ok _).mpr trivial
-
 theorem drain_normal_ack_ok {O : Type} (inst : PcStreamOs O) (os : O)
     (st : PcStreamState) (partials : Slice pc.Partial)
     (saved_partials : Slice pc.Partial) (out : Slice pc.Sample)
@@ -1291,7 +1276,7 @@ theorem drain_normal_ack_ok {O : Type} (inst : PcStreamOs O) (os : O)
   rw [ho]
   apply spec_bind (hfence os1) ?_
   intro os2 _
-  apply spec_bind (pc_is_blackwell_spec v) ?_
+  apply spec_bind (is_blackwell_spec v) ?_
   intro bw _
   rw [show core.slice.Slice.len saved_partials = ok saved_partials.len from rfl,
       show core.slice.Slice.len partials = ok partials.len from rfl]
@@ -1700,6 +1685,7 @@ theorem drain_normal_ack_err {O : Type} (inst : PcStreamOs O) (os : O)
     pc_stream_drain_ops inst os st partials saved_partials out ⦃ r =>
       r.1.1 = err ∧ r.1.2.1 = 0#usize ∧ r.1.2.2.1 = 0#u64 ∧ r.1.2.2.2 = false ∧
         r.2.2.1 = st ∧ r.2.2.2.1.length = partials.length ∧
+        (∀ j : Usize, j.val < partials.length → r.2.2.2.1.val[j.val]? = partials.val[j.val]?) ∧
         r.2.2.2.2.1.length = saved_partials.length ∧ r.2.2.2.2.2.length = out.length ⦄ := by
   unfold pc_stream_drain_ops
   rw [hc, hv]
@@ -1727,6 +1713,7 @@ theorem drain_normal_ack_err {O : Type} (inst : PcStreamOs O) (os : O)
       (Slice pc.Partial) × (Slice pc.Partial) × (Slice pc.Sample))) ⦃ r =>
     r.1.1 = err ∧ r.1.2.1 = 0#usize ∧ r.1.2.2.1 = 0#u64 ∧ r.1.2.2.2 = false ∧
         r.2.2.1 = st ∧ r.2.2.2.1.length = partials.length ∧
+        (∀ j : Usize, j.val < partials.length → r.2.2.2.1.val[j.val]? = partials.val[j.val]?) ∧
         r.2.2.2.2.1.length = saved_partials.length ∧ r.2.2.2.2.2.length = out.length ⦄
   rw [show (rc != 0#i32) = false from by rw [hrc0]; decide]
   first
@@ -1756,6 +1743,7 @@ theorem drain_normal_ack_err {O : Type} (inst : PcStreamOs O) (os : O)
       (Slice pc.Partial) × (Slice pc.Partial) × (Slice pc.Sample))) ⦃ r =>
     r.1.1 = err ∧ r.1.2.1 = 0#usize ∧ r.1.2.2.1 = 0#u64 ∧ r.1.2.2.2 = false ∧
         r.2.2.1 = st ∧ r.2.2.2.1.length = partials.length ∧
+        (∀ j : Usize, j.val < partials.length → r.2.2.2.1.val[j.val]? = partials.val[j.val]?) ∧
         r.2.2.2.2.1.length = saved_partials.length ∧ r.2.2.2.2.2.length = out.length ⦄
   simp only [show (avail = 0#u64) = false from by simp [hav_ne], ite_false]
   rw [show core.slice.Slice.len out = ok out.len from rfl]
@@ -1769,6 +1757,7 @@ theorem drain_normal_ack_err {O : Type} (inst : PcStreamOs O) (os : O)
       (Slice pc.Partial) × (Slice pc.Partial) × (Slice pc.Sample))) ⦃ r =>
     r.1.1 = err ∧ r.1.2.1 = 0#usize ∧ r.1.2.2.1 = 0#u64 ∧ r.1.2.2.2 = false ∧
         r.2.2.1 = st ∧ r.2.2.2.1.length = partials.length ∧
+        (∀ j : Usize, j.val < partials.length → r.2.2.2.1.val[j.val]? = partials.val[j.val]?) ∧
         r.2.2.2.2.1.length = saved_partials.length ∧ r.2.2.2.2.2.length = out.length ⦄
   simp only [hnot, ite_false]
   have hav32 : avail.val = avail0.val - avail0.val % 32 := by
@@ -1783,7 +1772,7 @@ theorem drain_normal_ack_err {O : Type} (inst : PcStreamOs O) (os : O)
   rw [ho]
   apply spec_bind (hfence os1) ?_
   intro os2 _
-  apply spec_bind (pc_is_blackwell_spec v) ?_
+  apply spec_bind (is_blackwell_spec v) ?_
   intro bw _
   rw [show core.slice.Slice.len saved_partials = ok saved_partials.len from rfl,
       show core.slice.Slice.len partials = ok partials.len from rfl]
@@ -1866,6 +1855,7 @@ theorem drain_normal_ack_err {O : Type} (inst : PcStreamOs O) (os : O)
         ok ((err, 0#usize, 0#u64, false), os3, st, partials3, saved1, out2)) ⦃ r =>
         r.1.1 = err ∧ r.1.2.1 = 0#usize ∧ r.1.2.2.1 = 0#u64 ∧ r.1.2.2.2 = false ∧
           r.2.2.1 = st ∧ r.2.2.2.1.length = partials.length ∧
+          (∀ j : Usize, j.val < partials.length → r.2.2.2.1.val[j.val]? = partials.val[j.val]?) ∧
           r.2.2.2.2.1.length = saved_partials.length ∧ r.2.2.2.2.2.length = out.length ⦄ := by
     intro os3 partials2 out2 hpl2 hout2
     rw [show core.slice.Slice.len partials2 = ok partials2.len from rfl,
@@ -1878,10 +1868,20 @@ theorem drain_normal_ack_err {O : Type} (inst : PcStreamOs O) (os : O)
       rw [Slice.len_val, Slice.len_val, hpl2, hsaved_len]
       exact hlen.symm
     simp only [hlen2, show ¬ (saved1.len < saved1.len) from lt_irrefl _, ite_false, bind_ok]
-    apply spec_bind (drain_loop1_len saved1 partials2 saved1.len (by
+    apply spec_bind (drain_loop1_restore_spec partials2 saved1 saved1.len (by
       rw [Slice.len_val, hsaved_len, hpl2, hlen]) (by rw [Slice.len_val])) ?_
     intro partials3 h3
-    exact (spec_ok _).mpr ⟨rfl, rfl, rfl, rfl, rfl, by rw [h3]; exact hpl2, hsaved_len, hout2⟩
+    refine (spec_ok _).mpr ⟨rfl, rfl, rfl, rfl, rfl, by rw [h3.1]; exact hpl2, ?_, hsaved_len, hout2⟩
+    intro j hj
+    have hj2 : j.val < saved1.len.val := by
+      rw [Slice.len_val, hsaved_len, hlen]
+      exact hj
+    have hpt := h3.2 j hj2
+    rw [hpt]
+    exact hsaved_pt j (by
+      rw [Slice.len_val] at hj2 ⊢
+      rw [hsaved_len, hlen] at hj2
+      exact hj2)
   by_cases hc1 : c1 = first
   · simp only [hc1, eq_self_iff_true, ite_true, hsecond_ge, ite_false, bind_ok]
     show ((let (c1, partials1, out1, emitted, dropped, budget) := (first, partials1, out1, emitted, dropped, budget)
@@ -1917,6 +1917,7 @@ theorem drain_normal_ack_err {O : Type} (inst : PcStreamOs O) (os : O)
         (Slice pc.Partial) × (Slice pc.Partial) × (Slice pc.Sample))) ⦃ r =>
       r.1.1 = err ∧ r.1.2.1 = 0#usize ∧ r.1.2.2.1 = 0#u64 ∧ r.1.2.2.2 = false ∧
         r.2.2.1 = st ∧ r.2.2.2.1.length = partials.length ∧
+        (∀ j : Usize, j.val < partials.length → r.2.2.2.1.val[j.val]? = partials.val[j.val]?) ∧
         r.2.2.2.2.1.length = saved_partials.length ∧ r.2.2.2.2.2.length = out.length ⦄
     simp only [eq_self_iff_true, ite_true, bind_ok]
     apply spec_bind (U64.add_bv_spec (x := first) (y := 0#u64) (by
@@ -1944,6 +1945,7 @@ theorem drain_normal_ack_err {O : Type} (inst : PcStreamOs O) (os : O)
         (Slice pc.Partial) × (Slice pc.Partial) × (Slice pc.Sample))) ⦃ r =>
       r.1.1 = err ∧ r.1.2.1 = 0#usize ∧ r.1.2.2.1 = 0#u64 ∧ r.1.2.2.2 = false ∧
         r.2.2.1 = st ∧ r.2.2.2.1.length = partials.length ∧
+        (∀ j : Usize, j.val < partials.length → r.2.2.2.1.val[j.val]? = partials.val[j.val]?) ∧
         r.2.2.2.2.1.length = saved_partials.length ∧ r.2.2.2.2.2.length = out.length ⦄
     rw [harcs]
     rw [show (err != 0#i32) = true from bne_iff_ne.mpr herr]
@@ -1989,6 +1991,7 @@ theorem drain_normal_ack_err {O : Type} (inst : PcStreamOs O) (os : O)
         (Slice pc.Partial) × (Slice pc.Partial) × (Slice pc.Sample))) ⦃ r =>
       r.1.1 = err ∧ r.1.2.1 = 0#usize ∧ r.1.2.2.1 = 0#u64 ∧ r.1.2.2.2 = false ∧
         r.2.2.1 = st ∧ r.2.2.2.1.length = partials.length ∧
+        (∀ j : Usize, j.val < partials.length → r.2.2.2.1.val[j.val]? = partials.val[j.val]?) ∧
         r.2.2.2.2.1.length = saved_partials.length ∧ r.2.2.2.2.2.length = out.length ⦄
     simp only [hc1, ite_false, bind_ok]
     apply spec_bind (U64.add_bv_spec (x := c1) (y := 0#u64) (by
@@ -2016,6 +2019,7 @@ theorem drain_normal_ack_err {O : Type} (inst : PcStreamOs O) (os : O)
         (Slice pc.Partial) × (Slice pc.Partial) × (Slice pc.Sample))) ⦃ r =>
       r.1.1 = err ∧ r.1.2.1 = 0#usize ∧ r.1.2.2.1 = 0#u64 ∧ r.1.2.2.2 = false ∧
         r.2.2.1 = st ∧ r.2.2.2.1.length = partials.length ∧
+        (∀ j : Usize, j.val < partials.length → r.2.2.2.1.val[j.val]? = partials.val[j.val]?) ∧
         r.2.2.2.2.1.length = saved_partials.length ∧ r.2.2.2.2.2.length = out.length ⦄
     rw [harcs]
     rw [show (err != 0#i32) = true from bne_iff_ne.mpr herr]

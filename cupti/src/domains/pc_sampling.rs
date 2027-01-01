@@ -431,6 +431,8 @@ fn claim_new(ctx_key: *mut c_void) -> Result<&'static PcSessionSlot, c_int> {
 
 /// Clear only the collected PC buckets and pagination state (used when
 /// the stall-reason mask changes, so no stale stall reasons survive).
+/// Also clears `hw_pending`; `fill_sampling_data` captures it before
+/// resetting and restores it so the next `GetData` drains the tail.
 unsafe fn reset_collection(s: &mut SessionState) {
     if !s.buckets.is_null() {
         unsafe {
@@ -590,8 +592,10 @@ unsafe fn fill_sampling_data(s: &mut SessionState, out: *mut PcSamplingData) -> 
     // session total here would make them read past `p_pc_data`.
     let total_unique = s.unique_pcs;
     // Capture before any reset: if the hardware ring still holds an
-    // unread batch, the caller must see a non-zero `remaining` and
-    // call `GetData` again after the buckets are cleared.
+    // unread batch, the caller must see a non-zero `remaining`
+    // (synthetic 1 below) and call `GetData` again. The reset at
+    // the end of this function clears `hw_pending`; it is restored
+    // afterwards so that re-entry (cursor back at 0) drains the tail.
     let more_hw = s.hw_pending;
     let mut emitted = 0usize;
     let mut seen = 0usize;
@@ -1176,7 +1180,13 @@ unsafe extern "C" fn rs_pc_stop(p: *mut PcSamplingCtxParams) -> c_int {
                 }
                 if res == 0 {
                     s.running = false;
-                    res = unsafe { drain_hw_into_buckets(s) };
+                    // Never drain into an open-addressed hash table
+                    // while pagination is mid-flight: new inserts
+                    // would shift bucket positions and skip or
+                    // duplicate PCs (same guard as GetData).
+                    if s.drain_cursor == 0 {
+                        res = unsafe { drain_hw_into_buckets(s) };
+                    }
                 }
             }
             slot.busy.store(false, Ordering::Release);

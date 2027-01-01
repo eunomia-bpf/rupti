@@ -855,9 +855,9 @@ is a separate follow-up.
 
 The [verification results](../docs/verification.md) cover 675/675 core
 functions (945/945 including 270 loop definitions and bodies), with
-3,265 theorems across 31,659 audited declarations.
+3,259 theorems across 31,717 audited declarations.
 Control-flow checks span 2,968 MIR bodies and 39,410 blocks in 48/48
-Rust files, with 981 `Requires` claims in 981 theorems.
+Rust files, with 1,297 `Requires` claims in 1,295 theorems.
 The [source budget](../tests/budget.sh) counts 38,324 production
 SLOC. The verified core accounts for 11,725 (30.59%) and the native
 TCB for 26,599 (69.41%). The latter includes 113 atomic adapter SLOC
@@ -871,7 +871,7 @@ scores 14, `start_attempt_ops` scores 18 and `discard_stream_backlog_ops` scores
 
 ## Checks
 
-All 57 `cargo test --workspace` tests pass.
+All 57 `cargo test --workspace` test results pass (53 rupti + 4 rupti-cupti, one filtered out).
 The native suites pass 391/391 C ABI and DMA negative cases and 246/246
 cases for each of CUPTI 12 and 13. Each profile also passes six
 partial-provider teardown cases with zero unchecked stops.

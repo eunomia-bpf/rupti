@@ -29,21 +29,21 @@ to any later revision.
 
 | Check | Result |
 | --- | --- |
-| Lean audit | 3,265 theorems across 31,659 audited declarations. Zero proof holes. Only `propext`, `Classical.choice` and `Quot.sound` were allowed. |
+| Lean audit | 3,259 theorems across 31,717 audited declarations. Zero proof holes. Only `propext`, `Classical.choice` and `Quot.sound` were allowed. |
 | Extraction and mutation tests | The generated files matched byte for byte. All three original proofs passed and all three mutations were rejected. |
 | Module checks | All 81 compiled module hashes matched. The largest observed peak RSS was 7,967,956 KiB (7.60 GiB) for `RuntimeOrder/Ownership.lean`. The two activity configuration modules used 2,855,648 KiB (core) and 5,302,784 KiB (runtime). |
 | Extracted functions | 675/675 production, 945/945 including 270 loop definitions and bodies |
-| Control flow | 2,968 MIR bodies and 39,410 blocks across 48/48 Rust files, 981 `Requires` claims in 981 theorems |
+| Control flow | 2,968 MIR bodies and 39,410 blocks across 48/48 Rust files, 1,297 `Requires` claims in 1,295 theorems |
 | Production code | 38,324 SLOC, including 11,725 verified core (30.59%) and 26,599 native TCB (69.41%) |
 | Native code | 26,486 FFI/C SLOC (2,840 FFI, 23,429 CUPTI, 217 headers) and 113 atomic adapter SLOC |
 | Rust FFI and CUPTI | 2,134 `unsafe` blocks, zero `transmute` uses, maximum cyclomatic complexity 20 |
 | Production Rust cyclomatic complexity | Maximum 20, including 10 for `metric_value`, 14 for `stream_start_slot_ops`, 18 for `start_attempt_ops` and 12 for `discard_stream_backlog_ops` |
-| Rust tests | 57 `cargo test --workspace` tests passed. All 6 PM tests also passed in release mode. |
+| Rust tests | 57 `cargo test --workspace` test results passed (53 rupti + 4 rupti-cupti, one filtered out). All 6 PM tests also passed in release mode. |
 | Native ABI | 62 collector exports and 87 versioned CUPTI exports per profile. Both x86-64 CUPTI builds used 66 bytes of `PT_TLS` and 26,624 bytes of `.data`. |
 | Negative cases | 883/883 passed across 391 C ABI and DMA cases and 246 per CUPTI profile |
 
 Miri passed all 53 tests in the `rupti` workspace crate with eight
-integer-to-pointer cast warnings in the profiler tests. The 91 standalone
+integer-to-pointer cast warnings in the profiler tests. The 99 standalone
 OpenRM mock tests passed natively through `tests/run.sh`.
 
 ### Activity delivery

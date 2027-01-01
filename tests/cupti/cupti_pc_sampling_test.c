@@ -618,11 +618,14 @@ static void test_hw_pending_tail(void) {
     PcSamplingCtxParams cp = {sizeof cp, NULL, ctx};
     assert(cuptiPCSamplingEnable(&cp) == 0);
 
-    // 16 full hardware batches: the session drain hits the round cap,
-    // sets hw_pending, and buckets at most PC_BUCKET_CAP unique PCs.
-    mock_set_full_rounds(16);
-    const size_t cap = 4096;
-    PcSamplingStallReason *sr = malloc(sizeof *sr * cap);
+    // 17 full hardware rounds of 1024 distinct PCs each. The first
+    // session drain hits the 16-round cap, sets hw_pending, and
+    // leaves the 17th round unread in the ring; batch-1 PCs are
+    // 0x10000..0x13FFF and the tail round is 0x14000..0x147FF.
+    mock_set_full_rounds(17);
+    // Paginate with cap < unique_pcs so batch 1 needs several pages.
+    const size_t cap = 512;
+    PcSamplingStallReason *sr = malloc(sizeof *sr * cap * 12);
     PcSamplingPCData *pcs = malloc(sizeof *pcs * cap);
     assert(sr && pcs);
     for (size_t i = 0; i < cap; ++i) {
@@ -633,21 +636,59 @@ static void test_hw_pending_tail(void) {
     PcSamplingData data = {.size = sizeof data, .collectNumPcs = cap, .pPcData = pcs};
     PcSamplingGetDataParams gdp = {sizeof gdp, NULL, ctx, &data};
 
-    // All bucketed PCs emitted, but hw_pending must surface as
-    // remainingNumPcs >= 1 so a while(remaining > 0) client re-enters.
-    assert(cuptiPCSamplingGetData(&gdp) == 0);
-    assert(data.totalNumPcs > 0 && data.totalNumPcs <= cap);
-    assert(data.remainingNumPcs >= 1);
+    // Batch 1: paginate until the final page reports the synthetic
+    // remaining == 1 that signals the unread hardware tail. Every
+    // page before the last must be full (cap PCs) and must not
+    // re-drain (totalSamples stays at the 16-round count), and no
+    // PC may be emitted twice.
     uint64_t seen[4096];
-    for (size_t i = 0; i < data.totalNumPcs; ++i) {
-        seen[i] = pcs[i].pcOffset;
-        assert(pcs[i].pcOffset >= 0x10000ULL);
-    }
-    // Next GetData drains cleanly (ring now empty) and emits nothing
-    // new: no duplicated PC from the previous page.
+    size_t seen_len = 0;
+    size_t pages = 0;
+    do {
+        assert(cuptiPCSamplingGetData(&gdp) == 0);
+        assert(data.totalSamples == 16 * 1024);
+        assert(data.totalNumPcs > 0 && data.totalNumPcs <= cap);
+        if (data.remainingNumPcs > 1) {
+            assert(data.totalNumPcs == cap);
+        }
+        ++pages;
+        for (size_t i = 0; i < data.totalNumPcs; ++i) {
+            assert(pcs[i].pcOffset >= 0x10000ULL && pcs[i].pcOffset < 0x14000ULL);
+            for (size_t j = 0; j < seen_len; ++j) {
+                assert(seen[j] != pcs[i].pcOffset);
+            }
+            assert(seen_len < sizeof seen / sizeof *seen);
+            seen[seen_len++] = pcs[i].pcOffset;
+        }
+    } while (data.remainingNumPcs > 1);
+    assert(pages >= 2);
+    assert(data.remainingNumPcs == 1);
+    assert(seen_len > cap);
+
+    // Batch 2: the next GetData drains the 17th round and delivers
+    // only tail PCs, paginated, ending at remaining == 0.
+    size_t tail_len = 0;
+    do {
+        assert(cuptiPCSamplingGetData(&gdp) == 0);
+        assert(data.totalNumPcs > 0 && data.totalNumPcs <= cap);
+        if (data.remainingNumPcs > 0) {
+            assert(data.totalNumPcs == cap);
+        }
+        for (size_t i = 0; i < data.totalNumPcs; ++i) {
+            assert(pcs[i].pcOffset >= 0x14000ULL && pcs[i].pcOffset < 0x14800ULL);
+            for (size_t j = 0; j < seen_len; ++j) {
+                assert(seen[j] != pcs[i].pcOffset);
+            }
+            assert(seen_len < sizeof seen / sizeof *seen);
+            seen[seen_len++] = pcs[i].pcOffset;
+        }
+        ++tail_len;
+    } while (data.remainingNumPcs > 0);
+    assert(tail_len > 0);
+    assert(data.remainingNumPcs == 0);
+    // The ring is now empty: one more GetData emits nothing.
     assert(cuptiPCSamplingGetData(&gdp) == 0);
     assert(data.totalNumPcs == 0 && data.remainingNumPcs == 0);
-    (void)seen;
     free(sr);
     free(pcs);
     assert(cuptiPCSamplingDisable(&cp) == 0);

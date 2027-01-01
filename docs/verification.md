@@ -8,7 +8,7 @@ by `cfg(charon)`. Both builds call the same reservation, ordering, admission,
 epoch and graph planning functions. The native adapter still issues the
 atomic instructions. Extraction does not translate C, assembly or driver calls.
 
-The build checks **3,265 theorems** across **31,659 audited declarations**.
+The build checks **3,259 theorems** across **31,717 audited declarations**.
 
 - **Executable value semantics** cover **675/675 production functions**
   (**945/945** including 270 generated loop definitions and bodies). All 17
@@ -17,7 +17,7 @@ The build checks **3,265 theorems** across **31,659 audited declarations**.
   **39,410 blocks** across
   **48/48 production Rust files** under `src/` and `cupti/src/`, including all
   **8 files** in `src/ffi/`. [RuntimeOrder.lean](../verification/Rupti/RuntimeOrder.lean)
-  and its [imported modules](../verification/Rupti/Proofs/RuntimeOrder) contain **981** kernel-checked `Requires` claims in **981** theorems.
+  and its [imported modules](../verification/Rupti/Proofs/RuntimeOrder) contain **1,297** kernel-checked `Requires` claims in **1,295** theorems.
   Two theorems each cover two device identity checks. These proofs establish
   call ordering at selected OS, FFI, ioctl, atomic, DMA and CUPTI boundaries
   on x86-64 Linux. Branch polarity outside explicit checks, AArch64-specific
@@ -1037,7 +1037,7 @@ Bounding that shutdown wait remains a follow-up outside these proofs.
 Both x86-64 CUPTI profiles have **66 bytes** of
 `PT_TLS` and **26,624 bytes** of `.data`.
 
-All 57 `cargo test --workspace` tests pass.
+All 57 `cargo test --workspace` test results pass (53 rupti + 4 rupti-cupti, one filtered out).
 The native suites pass 391/391 C ABI and DMA negative cases and 246/246
 negative cases per CUPTI profile. Six additional cases per profile cover
 the partial provider, including retries and replacement. The profiler
@@ -1185,7 +1185,7 @@ definitions.
 | [Protocols](../verification/Rupti/Proofs/Protocol.lean) | FECS snapshot drop accounting, bounded context state and intervals, graph scan termination, forward bridge reachability and exact-once slot draining. Batch-wide register soundness, SM address bounds, delta extraction, pushbuffer and QMD safety. |
 | [PC](../verification/Rupti/Proofs/Pc.lean) | Exact field equations, reason and wave bounds, arbitrary-length byte-stream leftovers, reset on loss, at most four samples per packet, terminating hot table updates and saturating credit monotonicity. |
 | [PC sampling RuntimeOrder](../verification/Rupti/Proofs/RuntimeOrder/PcSampling.lean) | MIR dominance for `cupti_pc_sampling_*` and `pc_stream_ffi_rupti_pc_stream_*`: backend load precedes slot claim, every claimed exit releases `slot.busy` (clearing `slot.ctx` on enable errors), `PC_TABLE_LOCK` release on every `claim_new` exit, `SavedErrno` around the cubin-CRC callback, and ownership checks before PC-stream operations. |
-| [PC sampling](../verification/Rupti/Proofs/PcSampling/PcProofs.lean) | Exact period, stall-reason, lifecycle, attribute, DMA buffer-size, disarm-offset, Blackwell detection, errno, drain-plan, stall-mask and FNV-1a cubin CRC equations; partial-array reset length and value preservation. |
+| [PC sampling](../verification/Rupti/Proofs/PcSampling.lean) | Umbrella module importing all 17 PC sampling proof modules. Exact period, stall-reason, lifecycle, attribute, DMA buffer-size, disarm-offset, Blackwell detection, errno, drain-plan, stall-mask and FNV-1a cubin CRC equations; partial-array reset length and value preservation. |
 
 The graph adapter snapshots the node kinds, builds incoming masks with
 `connect`, and drives `splice_step` once per rank. `Refinement.constructs`

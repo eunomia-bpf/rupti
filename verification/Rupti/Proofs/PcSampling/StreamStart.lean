@@ -17,7 +17,7 @@ theorem clamp_avail_spec (a b : U64) :
 theorem start_ops_drain_pm_update_err {O : Type} (inst : PcStreamOs O) (os : O)
     (st : PcStreamState) (partials : Slice pc.Partial) (ch : U32) (err : I32)
     (hst : st.streaming = false) (hc : st.channel = .Some ch) (herr : err ≠ 0#i32)
-    (hbs : st.buf_size ≠ 0#u64) (hbsz : st.buf_size.val ≤ 536870912)
+    (hbs : st.buf_size ≠ 0#u64)
     (hpm : ∀ (o : O) (prof : profiler_ops.RmIds),
       inst.pm_update o prof
         { consumed := 0#u64, update := 1#u8, wait := 1#u8, available := 0#u64,
