@@ -1,0 +1,117 @@
+[flowlean]
+cargo_args = ["--locked", "-p", "rupti", "--lib", "--features", "std,c-abi"]
+
+# Ring buffer FFI validation and pop/push ordering
+[[rule]]
+name = "ring_pop_validates_before_ref"
+kind = "requires"
+fn = "rupti::rupti_ring_pop"
+before = "rupti::common::valid"
+target = "rupti::ring_ref"
+
+[[rule]]
+name = "ring_pop_refs_before_pop"
+kind = "requires"
+fn = "rupti::rupti_ring_pop"
+before = "rupti::ring_ref"
+target = "rupti::atomic::pop"
+
+[[rule]]
+name = "ring_pop_pops_before_write"
+kind = "requires"
+fn = "rupti::rupti_ring_pop"
+before = "rupti::atomic::pop"
+target = "core::ptr::mut_ptr::write"
+
+[[rule]]
+name = "gpu_to_cpu_validates_before_convert"
+kind = "requires"
+fn = "rupti::rupti_gpu_to_cpu"
+before = "rupti::common::valid"
+target = "rupti::clock::clock_convert_ops"
+
+[[rule]]
+name = "gpu_to_cpu_converts_before_write"
+kind = "requires"
+fn = "rupti::rupti_gpu_to_cpu"
+before = "rupti::clock::clock_convert_ops"
+target = "core::ptr::mut_ptr::write"
+
+[[rule]]
+name = "observe_refs_before_push"
+kind = "requires"
+fn = "rupti::rupti_observe"
+before = "rupti::ring_ref"
+target = "rupti::atomic::push"
+
+[[rule]]
+name = "ring_attach_sizes_before_attach"
+kind = "requires"
+fn = "rupti::rupti_ring_attach"
+before = "rupti::rupti_ring_bytes"
+target = "rupti::ring::ring_attach_ops"
+
+# Lock & ring initialization ordering
+[[rule]]
+name = "try_lock_swaps_before_cell_get"
+kind = "requires"
+fn = "rupti::try_lock"
+before = "core::sync::atomic::swap"
+target = "core::cell::get"
+
+[[rule]]
+name = "unlock_cell_get_before_store"
+kind = "requires"
+fn = "rupti::unlock"
+before = "core::cell::get"
+target = "core::sync::atomic::store"
+
+[[rule]]
+name = "init_ring_constructs_before_write"
+kind = "requires"
+fn = "rupti::init_ring"
+before = "rupti::atomic::new"
+target = "core::ptr::mut_ptr::write"
+
+# Atomic head/tail/slot ordering
+[[rule]]
+name = "cas_head_orders_before_cmpxchg"
+kind = "requires"
+fn = "rupti::atomic::cas_head"
+before = "rupti::atomic::order"
+target = "core::sync::atomic::compare_exchange"
+
+[[rule]]
+name = "cas_tail_orders_before_cmpxchg"
+kind = "requires"
+fn = "rupti::atomic::cas_tail"
+before = "rupti::atomic::order"
+target = "core::sync::atomic::compare_exchange"
+
+[[rule]]
+name = "store_seq_bounds_checks_before_order"
+kind = "requires"
+fn = "rupti::atomic::store_seq"
+before = "core::slice::get"
+target = "rupti::atomic::order"
+
+[[rule]]
+name = "store_seq_orders_before_store"
+kind = "requires"
+fn = "rupti::atomic::store_seq"
+before = "rupti::atomic::order"
+target = "core::sync::atomic::store"
+
+[[rule]]
+name = "store_word_bounds_checks_before_order"
+kind = "requires"
+fn = "rupti::atomic::store_word"
+before = "core::slice::get"
+target = "rupti::atomic::order"
+
+[[rule]]
+name = "store_word_orders_before_store"
+kind = "requires"
+fn = "rupti::atomic::store_word"
+before = "rupti::atomic::order"
+target = "core::sync::atomic::store"
