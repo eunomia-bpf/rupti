@@ -833,8 +833,7 @@ one profile across all active TPCs. The SM slots share two PMM banks:
 combo code 6 pairs slot 0 with slot 3 and combo code 7 pairs slot 2
 with slot 1, so those cross-bank pairs program in one pass. Only
 same-bank pairs conflict: slot 0 with slot 2 and slot 1 with slot 3.
-The active/elapsed/warps and issued banks conflict with the L1/Tensor
-profile. Mixing those profiles returns status 27. The legacy zero-mask start retains diagnostic routing.
+The legacy zero-mask start retains diagnostic routing.
 Tags may interleave within a trigger. The collector checks the sequence,
 per-tag packet counts and 32-bit interval totals before publication.
 The packet format cannot identify two same-tag packets from the same
