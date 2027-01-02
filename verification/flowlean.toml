@@ -1,4 +1,9 @@
 [flowlean]
+# Unsafe-dominance rule: every `unsafe {` / `asm!` block must be
+# dominated by the safety argument recorded in its enclosing
+# function's coverage. Pinned explicitly (rather than relying on
+# the action default) so the rule cannot silently relax.
+guard_unsafe = true
 cargo_args = ["--locked", "-p", "rupti", "--lib", "--features", "std,c-abi"]
 
 # Ring buffer FFI validation and pop/push ordering
