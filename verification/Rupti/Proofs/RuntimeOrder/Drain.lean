@@ -254,47 +254,52 @@ theorem profiler_dma_no_worker_pin {trace k}
   excludes_walk (List.range' 14 16 ++ [41, 44, 45]) (by decide +kernel) path (by decide +kernel)
 
 theorem profiler_worker_join_before_unpin :
-    Requires cupti_profiler_stop_worker 32 "rupti_cupti::ffi::dlclose_handle"
+    Requires cupti_profiler_stop_worker 39 "rupti_cupti::ffi::dlclose_handle"
       "rupti_cupti::ffi::thread_join" :=
-  requires_of_cut _ _ _ _ (List.range 25 ++ [27, 36, 37, 38, 39]) (by decide +kernel) (by decide +kernel)
+  requires_of_cut _ _ _ _ (List.range 31 ++ [32, 33, 34, 41, 42, 43, 44, 45, 46])
+    (by decide +kernel) (by decide +kernel)
+
 
 theorem profiler_worker_unpin_guard_part1 :
     let f := cupti_profiler_stop_worker
-    blockMatches f 24 "rupti_cupti::ffi::thread_join" [25, 39] ["_40 = copy (*ctrl).worker; _39 = thread_join(move _40)"] ∧
-    blockMatches f 25 "Switch" [26, 28] ["_38 = move _39 != const 0i32; if move _38"] ∧
-    blockMatches f 26 "Goto" [27] ["_0 = const -16i32"] ∧
-    blockMatches f 28 "Switch" [34, 29] ["_41 = copy unloading; if move _41"] ∧
-    blockMatches f 29 "core::ptr::mut_ptr::is_null" [30, 39] ["_43 = copy (*ctrl).worker_pin", "_42 = core", "(move _43)"] := by
+    blockMatches f 30 "rupti_cupti::ffi::thread_join" [31, 46] ["thread_join"] ∧
+    blockMatches f 31 "Switch" [32, 35] ["if move _41"] ∧
+    blockMatches f 32 "Goto" [33] ["_0 = const -16i32"] ∧
+    blockMatches f 35 "Switch" [41, 36] ["(*ctrl).worker = const 0usize", "if move _44"] ∧
+    blockMatches f 36 "core::ptr::mut_ptr::is_null" [37, 46]
+      ["_46 = copy (*ctrl).worker_pin", "is_null"] := by
   decide +kernel
 
 theorem profiler_worker_unpin_guard_part2 :
     let f := cupti_profiler_stop_worker
-    blockMatches f 30 "Switch" [31, 32] ["if move _42"] ∧
-    blockMatches f 32 "rupti_cupti::ffi::dlclose_handle" [33, 39]
-      ["_45 = copy (*ctrl).worker_pin; _44 = dlclose_handle(move _45)"] ∧
-    blockMatches f 33 "Goto" [34] [] ∧
-    blockMatches f 34 "core::ptr::null_mut" [35, 39] ["_46 = null_mut"] ∧
-    blockMatches f 35 "Goto" [36] ["(*ctrl).worker_pin = move _46"] := by
+    blockMatches f 37 "Switch" [38, 39] ["if move _45"] ∧
+    blockMatches f 39 "rupti_cupti::ffi::dlclose_handle" [40, 46]
+      ["_48 = copy (*ctrl).worker_pin; _47 = dlclose_handle(move _48)"] ∧
+    blockMatches f 40 "Goto" [41] [] ∧
+    blockMatches f 41 "core::ptr::null_mut" [42, 46] ["_49 = null_mut"] ∧
+    blockMatches f 42 "Goto" [43] ["(*ctrl).worker_pin = move _49"] := by
   decide +kernel
 
 theorem profiler_join_error_keeps_pin {trace k}
-    (path : Walk cupti_profiler_stop_worker (branchTarget cupti_profiler_stop_worker 25 true) trace k) :
+    (path : Walk cupti_profiler_stop_worker (branchTarget cupti_profiler_stop_worker 31 true) trace k) :
     ∀ b ∈ trace, (b.event != "rupti_cupti::ffi::dlclose_handle" && !containsOperand "(*ctrl)" b) = true :=
-  regionAll_walk [26, 27, 38] (by decide +kernel) path (by decide +kernel)
+  regionAll_walk [32, 33, 34, 45] (by decide +kernel) path (by decide +kernel)
 
 theorem profiler_unloading_no_recursive_close {trace k}
-    (path : Walk cupti_profiler_stop_worker (branchTarget cupti_profiler_stop_worker 28 true) trace k) :
+    (path : Walk cupti_profiler_stop_worker (branchTarget cupti_profiler_stop_worker 35 true) trace k) :
     ∀ b ∈ trace, b.event ≠ "rupti_cupti::ffi::dlclose_handle" :=
-  excludes_walk (List.range' 34 6) (by decide +kernel) path (by decide +kernel)
+  excludes_walk (List.range' 41 5 ++ [46]) (by decide +kernel) path (by decide +kernel)
 
 theorem profiler_normal_join_drops_nonnull_pin {trace}
-    (path : Walk cupti_profiler_stop_worker (branchTarget cupti_profiler_stop_worker 30 false) trace 38) :
+    (path : Walk cupti_profiler_stop_worker
+      (branchTarget cupti_profiler_stop_worker 37 false) trace 45) :
     ∃ b ∈ trace, chipCall "rupti_cupti::ffi::dlclose_handle" "copy (*ctrl).worker_pin" b = true :=
-  Flow.precedesBy _ _ _ [32] (by decide +kernel) path
+  Flow.precedesBy _ _ _ [39, 46] (by decide +kernel) path
+
 
 theorem profiler_unloading_flag_forwarded :
-    blockMatches cupti_profiler_profiler_cleanup_locked 14 "rupti_cupti::profiler::cleanup_pm_slot_locked"
-      [15, 20] ["(move _12, const false)"] ∧
+    blockMatches cupti_profiler_profiler_cleanup_locked 18 "rupti_cupti::profiler::cleanup_pm_slot_locked"
+      [19, 24] ["_13 = &(*p)", "(move _13, const false)"] ∧
     blockMatches cupti_profiler_op_disable_pm 0 "rupti_cupti::profiler::disable_pm_slot"
       [1, 2] ["(move _3, const false)"] ∧
     blockMatches cupti_profiler_disable_pm_slot 0 "rupti_cupti::profiler::stop_worker"

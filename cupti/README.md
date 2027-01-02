@@ -272,9 +272,9 @@ need their own calling convention and argument forwarding.
 
 ## PM sampling
 
-Host discovery lists ten chip names and 38 base metrics across 23 counters,
+Host discovery lists ten chip names and 46 base metrics across 31 counters,
 six ratios and nine throughput metrics. Combining the returned bases and
-suffixes yields 58 accepted spellings. The longest is 63 bytes. The metric
+suffixes yields 83 accepted spellings. The longest is 72 bytes. The metric
 properties query reports `sector` for `lts__t_sectors.sum` and `percent` for
 `lts__t_sectors.avg.pct_of_peak_sustained_elapsed` and the throughput
 percentages. Strings and tables belong to the library. `cuptiProfilerHostGetMetricProperties` accepts the
@@ -347,47 +347,52 @@ metrics retain their values. Legacy headers lack peak rates, so DRAM and
 LTS throughput percentages evaluate to 0% and the LTS sector rate returns
 27. Vendor images remain incompatible.
 
-Supported metric groups (58 spellings across 41
-formulas, up to 127-byte names):
+Supported metric groups (83 spellings across 57
+formulas, up to 72-byte names):
 
-* `gpu__time_duration.sum` gives the interval between timestamps in
-  nanoseconds. `pcie__bytes.sum` adds the read and write words in 64 bits.
-  `sm__warps_active.sum` returns the accumulated active warps. The
-  `.sum.per_second` suffix is also available for `sm__cycles_active`,
-  `sm__inst_issued`, `l1tex__t_sectors` and `lts__t_sectors`.
-* SM compute & issue: `sm__cycles_active.sum`,
-  `sm__cycles_active.avg.pct_of_peak_sustained_elapsed`,
-  `sm__cycles_elapsed.sum`, `sm__cycles_elapsed.avg.per_second`,
+* SM cycles and issue: `sm__cycles_active{.sum,.sum.per_second,.avg.pct_of_peak_sustained_elapsed}`,
+  `sm__cycles_elapsed{.sum,.avg.per_second,.sum.per_second}`,
   `gpc__cycles_elapsed.avg.per_second` (normalized by the number of `SM0`
-  partitions aggregated in each sample), `sm__inst_issued.sum`,
-  `sm__issue_active.avg.pct_of_peak_sustained_elapsed`,
-  `sm__warps_active.avg.pct_of_peak_sustained_active`,
-  `sm__pipe_tensor_cycles_active.sum` and
-  `sm__pipe_tensor_cycles_active_realtime.sum`.
-* Cache & memory: `l1tex__t_sectors.sum`, `lts__t_sectors.sum`,
-  `lts__t_sector_hit_rate.pct`, and `dram__`/`dramc__`
-  `{bytes,bytes_read,bytes_write}{.sum,.sum.per_second}`.
-  The suffix `.avg.pct_of_peak_sustained_elapsed` also applies to
-  `lts__{t_sectors,throughput,t_sector_throughput}` and to
-  `{dram,dramc}__{throughput,read_throughput,write_throughput}`.
-* Interconnect & warp stalls: `{nvlrx,nvltx}__bytes{.sum,.sum.per_second}`,
-  `[PCI.TriageCompute.]pcie__{read,write}_bytes{.sum,.sum.per_second}`, and the
-  five `smsp__warp_issue_stalled_*_per_warp_active.pct` reasons
-  (`long_scoreboard`, `wait`, `barrier`, `short_scoreboard`,
+  partitions aggregated in each sample), `sm__inst_issued{.sum,.sum.per_second}`,
+  `sm__issue_active.avg.pct_of_peak_sustained_elapsed` and
+  `sm__warps_active{.avg.pct_of_peak_sustained_active,.sum,.avg.pct_of_peak_sustained_elapsed,.sum.per_second}`.
+* Tensor and SM timing: `sm__pipe_tensor_cycles_active{.sum,.sum.per_second,.avg.pct_of_peak_sustained_elapsed}`
+  and its `sm__pipe_tensor_cycles_active_realtime` alias with the same
+  three suffixes, plus `gpu__time_duration{.sum,.avg}`.
+* Cache: `l1tex__t_sectors{.sum,.sum.per_second}`, `l1tex__t_bytes{.sum,.sum.per_second}`,
+  `lts__t_sectors{.sum,.avg.pct_of_peak_sustained_elapsed,.sum.per_second}`,
+  `lts__t_bytes{.sum,.sum.per_second}` and `lts__t_sector_hit_rate.pct`.
+* DRAM: `dram__sectors{.sum,.sum.per_second}`,
+  `dram__sectors_read{.sum,.sum.per_second}`,
+  `dram__sectors_write{.sum,.sum.per_second}` and
+  `dram__bytes{.sum,.sum.per_second}`, `dram__bytes_read{.sum,.sum.per_second}`,
+  `dram__bytes_write{.sum,.sum.per_second}`, each also spelled with the
+  `dramc__` prefix.
+* Interconnect: `pcie__bytes{.sum,.sum.per_second}`,
+  `pcie__read_bytes{.sum,.sum.per_second}`,
+  `pcie__write_bytes{.sum,.sum.per_second}` (also spelled
+  `[PCI.TriageCompute.]pcie__{read,write}_bytes`), and
+  `{nvlrx,nvltx}__bytes{.sum,.sum.per_second}`.
+* Peak percentages: `lts__throughput.avg.pct_of_peak_sustained_elapsed`,
+  `lts__t_sector_throughput.avg.pct_of_peak_sustained_elapsed` and
+  `{dram,dramc}__{throughput,read_throughput,write_throughput}.avg.pct_of_peak_sustained_elapsed`.
+* Warp stalls: the five `smsp__warp_issue_stalled_*_per_warp_active.pct`
+  reasons (`long_scoreboard`, `wait`, `barrier`, `short_scoreboard`,
   `math_pipe_throttle`).
 
 This list describes formula discovery. The periodic backend excludes
 NVLink, stall percentages and L2 hit rate even when a formula resolves.
-Tensor utilization (metric 5) is absent from discovery. Both Tensor aliases
-offer only the sum. The 96-byte snapshot holds elapsed cycles for TPC
-group 0, while the Tensor numerator comes from group 1. Snapshot bit 5
-still selects issued instructions.
+Tensor utilization (metric 5) is in discovery and both Tensor aliases
+configure: the periodic image programs the slot 0 + slot 3 combination in
+a single pass, so metric 5 needs no second elapsed word. The 96-byte
+snapshot holds elapsed cycles for TPC group 0, while the Tensor
+numerator comes from group 1. Snapshot bit 5 still selects issued
+instructions.
 
 ConfigAddMetrics and EvaluateToGpuValues return
-`CUPTI_ERROR_NOT_SUPPORTED` (27) for Tensor utilization,
+`CUPTI_ERROR_NOT_SUPPORTED` (27) for
 `sm__throughput.avg.pct_of_peak_sustained_elapsed`,
-`lts__t_sectors_op_read.sum`, `lts__t_sectors_op_write.sum`,
-`dram__sectors_read.sum`, `dram__sectors_write.sum` and the NVLink
+`lts__t_sectors_op_read.sum`, `lts__t_sectors_op_write.sum` and the NVLink
 RX and TX throughput percentages. A failed evaluation leaves the
 output array untouched. The [configuration comparisons](../docs/results.md#periodic-counter-configuration)
 explain which counter inputs and unit conversions remain unresolved.
@@ -824,9 +829,12 @@ the mask against the units that armed successfully.
 | GB20B | `0xf7` | None | No |
 
 The masks describe individual capabilities. A nonzero request programs
-one profile across all active TPCs. The active/elapsed/warps and issued
-banks conflict with the L1/Tensor profile. Mixing those profiles returns
-status 27. The legacy zero-mask start retains diagnostic routing.
+one profile across all active TPCs. The SM slots share two PMM banks:
+combo code 6 pairs slot 0 with slot 3 and combo code 7 pairs slot 2
+with slot 1, so those cross-bank pairs program in one pass. Only
+same-bank pairs conflict: slot 0 with slot 2 and slot 1 with slot 3.
+The active/elapsed/warps and issued banks conflict with the L1/Tensor
+profile. Mixing those profiles returns status 27. The legacy zero-mask start retains diagnostic routing.
 Tags may interleave within a trigger. The collector checks the sequence,
 per-tag packet counts and 32-bit interval totals before publication.
 The packet format cannot identify two same-tag packets from the same
@@ -848,20 +856,23 @@ and 15–19 before writing registers.
 
 Refs [#86](https://github.com/eunomia-bpf/rupti/issues/86). The issue remains
 open for multi-pass L2 hit rate and stalls, live-GPU SM-per-TPC roll-up
-calibration, multi-FBP unicast addresses, NVLink routing, Tensor utilization
-percentages and DRAM byte versus sector scaling. The inherited snapshot
-worker uses `pthread_join` without a timeout. Bounding that shutdown wait
-is a separate follow-up.
+calibration, multi-FBP unicast addresses, and NVLink routing. The
+periodic backend scales the 32-byte DRAM sector counters by 32
+(`sector_rate`), so byte versus sector scaling is settled in code; the
+remaining open items are the multi-FBP unicast stride and the NVLink
+PMM hardware calibration. The inherited snapshot worker uses
+`pthread_join` without a timeout. Bounding that shutdown wait is a
+separate follow-up.
 
-The [verification results](../docs/verification.md) cover 675/675 core
-functions (945/945 including 270 loop definitions and bodies), with
-3,259 theorems across 31,717 audited declarations.
-Control-flow checks span 2,968 MIR bodies and 39,413 blocks in 48/48
-Rust files, with 1,297 `Requires` claims in 1,295 theorems.
-The [source budget](../tests/budget.sh) counts 38,326 production
-SLOC. The verified core accounts for 11,725 (30.59%) and the native
-TCB for 26,601 (69.41%). The latter includes 113 atomic adapter SLOC
-and 26,488 FFI/C SLOC (2,840 FFI, 23,431 CUPTI and 217 headers).
+The [verification results](../docs/verification.md) cover 679/679 core
+functions (949/949 including 270 loop definitions and bodies), with
+3,327 theorems across 32,207 audited declarations.
+Control-flow checks span 2,975 MIR bodies and 39,735 blocks in 48/48
+Rust files, with 1,304 `Requires` claims in 1,302 theorems.
+The [source budget](../tests/budget.sh) counts 38,457 production
+SLOC. The verified core accounts for 11,812 (30.71%) and the native
+TCB for 26,645 (69.29%). The latter includes 113 atomic adapter SLOC
+and 26,532 FFI/C SLOC (2,840 FFI, 23,475 CUPTI and 217 headers).
 The C ABI exports 62 functions, including all 48 baseline symbols.
 Each CUPTI profile exports 87. Both x86-64 profiles use 66 bytes of
 `PT_TLS` and 26,624 bytes of `.data`.

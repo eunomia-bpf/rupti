@@ -180,7 +180,7 @@ structure counter_ops.FullSnapshot where
   reserved : Std.U32
 
 /-- [rupti::pma::Tick]
-    Source: 'src/core/pma.rs', lines 1788:0-1792:1
+    Source: 'src/core/pma.rs', lines 1875:0-1879:1
     Visibility: public -/
 structure pma.Tick where
   seq : Std.U32
@@ -425,7 +425,7 @@ structure counter_ops.CounterOs (Self : Type _) where
     8#usize)
 
 /-- [rupti::pma::SlotFailure]
-    Source: 'src/core/pma.rs', lines 1346:0-1350:1
+    Source: 'src/core/pma.rs', lines 1433:0-1437:1
     Visibility: public -/
 structure pma.SlotFailure where
   rc : Std.I32
@@ -433,7 +433,7 @@ structure pma.SlotFailure where
   ioctl : Bool
 
 /-- [rupti::pma::PmaRecord]
-    Source: 'src/core/pma.rs', lines 1660:0-1670:1
+    Source: 'src/core/pma.rs', lines 1747:0-1757:1
     Visibility: public -/
 structure pma.PmaRecord where
   kind : Std.U8
@@ -757,7 +757,7 @@ structure pma.SampleRing where
   overflow : Bool
 
 /-- [rupti::pma::Formula]
-    Source: 'src/core/pma.rs', lines 758:0-764:1
+    Source: 'src/core/pma.rs', lines 803:0-814:1
     Visibility: public -/
 @[discriminant isize]
 inductive pma.Formula where
@@ -766,6 +766,11 @@ inductive pma.Formula where
 | PcieTotal : pma.Formula
 | ActiveWarps : pma.Formula
 | Rate : Std.U32 → pma.Formula
+| WarpsAvgElapsed : pma.Formula
+| PcieBytesRate : pma.Formula
+| Sectors : Std.U32 → pma.Formula
+| TBytes : Std.U32 → pma.Formula
+| TBytesRate : Std.U32 → pma.Formula
 
 /-- [rupti::rm_proto::CreditMapping]
     Source: 'src/lib.rs', lines 9:32-9:68; this code is generated from a macro invocation at: 'src/core/rm_proto.rs', lines 335:0-335:94

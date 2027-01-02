@@ -112,9 +112,9 @@ theorem pc_stop_claimed_releases_busy {trace} (path : Walk «cupti_pc_sampling_r
 theorem pc_get_data_claimed_releases_busy {trace} (path : Walk «cupti_pc_sampling_rs_pc_get_data» 29 trace 50) :
     ∃ b ∈ trace, b.event == "core::sync::atomic::store" && containsOperand "(*slot).busy" b && containsOperand "const false" b :=
   precedes_by_pred _ (fun b => b.event == "core::sync::atomic::store" && containsOperand "(*slot).busy" b && containsOperand "const false" b) _ 29 [29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 54, 55, 66] (by decide +kernel) path
-theorem pc_cleanup_teardown_releases_busy {trace} (path : Walk «cupti_pc_sampling_pc_sampling_cleanup» 19 trace 21) :
+theorem pc_cleanup_teardown_releases_busy {trace} (path : Walk «cupti_pc_sampling_pc_sampling_cleanup» 23 trace 25) :
     ∃ b ∈ trace, b.event == "core::sync::atomic::store" && containsOperand "(*slot).busy" b && containsOperand "const false" b :=
-  precedes_by_pred _ (fun b => b.event == "core::sync::atomic::store" && containsOperand "(*slot).busy" b && containsOperand "const false" b) _ 19 [19, 20, 26] (by decide +kernel) path
+  precedes_by_pred _ (fun b => b.event == "core::sync::atomic::store" && containsOperand "(*slot).busy" b && containsOperand "const false" b) _ 23 [23, 24, 30] (by decide +kernel) path
 theorem pc_get_cubin_crc_callback_before_errno_restore {trace} (path : Walk «cupti_pc_sampling_rs_get_cubin_crc» 19 trace 21) :
     ∃ b ∈ trace, b.event == "Drop" && containsOperand "_saved" b :=
   precedes_by_pred _ (fun b => b.event == "Drop" && containsOperand "_saved" b) _ 19 [19, 20, 22] (by decide +kernel) path
@@ -152,10 +152,10 @@ theorem pc_get_data_busy_release_block :
     blockMatches «cupti_pc_sampling_rs_pc_get_data» 46 "core::sync::atomic::store" [47, 54] ["&(*slot).busy", "const false"] := by
   decide +kernel
 theorem pc_cleanup_swap_block :
-    blockMatches «cupti_pc_sampling_pc_sampling_cleanup» 12 "core::sync::atomic::swap" [13, 26] ["&(*slot).busy", "const true"] := by
+    blockMatches «cupti_pc_sampling_pc_sampling_cleanup» 16 "core::sync::atomic::swap" [17, 30] ["&(*slot).busy", "const true"] := by
   decide +kernel
 theorem pc_cleanup_busy_release_block :
-    blockMatches «cupti_pc_sampling_pc_sampling_cleanup» 20 "core::sync::atomic::store" [21, 26] ["&(*slot).busy", "const false"] := by
+    blockMatches «cupti_pc_sampling_pc_sampling_cleanup» 24 "core::sync::atomic::store" [25, 30] ["&(*slot).busy", "const false"] := by
   decide +kernel
 theorem pc_get_cubin_crc_fallback_block :
     blockMatches «cupti_pc_sampling_rs_get_cubin_crc» 26 "rupti::pc::pc_cubin_crc" [27, 38] ["pc_cubin_crc<'19>"] := by

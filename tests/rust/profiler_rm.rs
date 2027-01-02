@@ -5562,12 +5562,13 @@ fn ring_and_metrics() {
         assert!(mask > 0 && mask <= rupti::cupti_ops::PM_ALL_METRICS);
         for parts in [0u32, 1, 2, u32::MAX] {
             let (num, den) = evaluate(metric, &[u32::MAX; 20], u32::MAX, 100_000, parts);
-            assert!(den > 0 && num < 1 << 62);
+            // Sector rates reach u32::MAX * 32 * 1e9 (~2^67) in u128.
+            assert!(den > 0 && num < 1 << 70);
             if metric < 23 || metric >= 31 {
                 assert!(num < 1 << 40);
             }
             let (onum, oden) = evaluate(metric, &[u32::MAX; 20], u32::MAX, u64::MAX, parts);
-            assert!(oden > 0 && onum < 1 << 62);
+            assert!(oden > 0 && onum < 1 << 70);
         }
         let (znum, zden) = evaluate(metric, &[0; 20], 64, 100_000, 2);
         assert!(znum == 0 && zden > 0);

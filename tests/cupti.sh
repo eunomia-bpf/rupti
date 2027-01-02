@@ -113,6 +113,7 @@ for major in 12 13; do
   compile tests/cupti/profiler_stream.c -L"$out" -l:libcupti.so.$major -pthread \
     -Wl,-rpath,'$ORIGIN/..' -o "$dir/profiler"
   run LD_LIBRARY_PATH="$dir/pm" "$dir/profiler"
+  run LD_LIBRARY_PATH="$dir/pm" "$dir/profiler" fork-poll
   run LD_LIBRARY_PATH="$dir/missing-peaks" "$dir/profiler" missing-peaks
   run LD_LIBRARY_PATH="$dir/gen-only" "$dir/profiler" gen-only
   run LD_LIBRARY_PATH="$dir/generation" "$dir/profiler" generation

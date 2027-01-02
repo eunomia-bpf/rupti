@@ -125,6 +125,33 @@ pub fn check(dir: &Path) {
                 selectors += 1;
             }
         }
+        // Combo codes 6 ({slot 0, slot 3}) and 7 ({slot 2, slot 1})
+        // compose disjoint SM_PM_CTRL bytes: each combo value, masked
+        // by a single-profile CPOL image's selector mask, must equal
+        // that image's selector value on every supported chip.
+        let ctrl_addr = if matches!(v, Variant::Ada) {
+            0x419b04
+        } else {
+            0x424304
+        };
+        let selector_of = |group: &str| {
+            let image = Image(std::fs::read(dir.join(format!("{chip}.{group}"))).unwrap());
+            image.selector(ctrl_addr)
+        };
+        let (v0, m0) = selector_of("cpol");
+        let (v1, m1) = selector_of("inst");
+        let (v2, m2) = selector_of("l1tex");
+        let (v3, m3) = selector_of("tensor");
+        let (_, c6, w6) = pmm_tpc_mux_write(v, 0, 0, 6).unwrap();
+        let (_, c7, w7) = pmm_tpc_mux_write(v, 0, 0, 7).unwrap();
+        assert_eq!(c6 & w6, c6, "{chip} combo 6 mask bounds");
+        assert_eq!(c7 & w7, c7, "{chip} combo 7 mask bounds");
+        assert_eq!(c6 & m0, v0, "{chip} combo 6 vs slot 0 selector");
+        assert_eq!(c6 & m3, v3, "{chip} combo 6 vs slot 3 selector");
+        assert_eq!(c7 & m2, v2, "{chip} combo 7 vs slot 2 selector");
+        assert_eq!(c7 & m1, v1, "{chip} combo 7 vs slot 1 selector");
+        assert_eq!(c6, sm_mux(v, 0) | sm_mux(v, 3));
+        assert_eq!(c7, sm_mux(v, 2) | sm_mux(v, 1));
     }
     assert_eq!((words, selectors), (752, 52));
     println!(

@@ -2888,10 +2888,11 @@ private theorem routes_filter (mask physical routes : U32) (nz : mask ≠ 0#u32)
     rw [BitVec.and_allOnes]; rfl
   simp only [lift,bind_ok,all] at result ⊢
   split_ifs at result ⊢ <;> apply RustM.ok_injective at result <;> subst routes <;> try rfl
-  congr 1
-  apply UScalar.eq_of_val_eq
-  change (0#32).toNat = (0#32 &&& physical.bv).toNat
-  rw [BitVec.zero_and]
+  all_goals
+    congr 1
+    apply UScalar.eq_of_val_eq
+    change (0#32).toNat = (0#32 &&& physical.bv).toNat
+    rw [BitVec.zero_and]
 
 private theorem or_flag (u c : U32) (b : Bool) :
     (if b then u ||| c else u) = u ||| (if b then c else 0#u32) := by

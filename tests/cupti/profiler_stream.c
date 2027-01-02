@@ -859,10 +859,29 @@ static void check_gb110_windows(void *h, MetricPlan plan) {
     metrics[1] = "lts__t_sectors.sum.per_second";
     assert(cuptiProfilerHostEvaluateToGpuValues(&eval) == 27);
     assert(values[0] == -1 && values[1] == -2);
+    // lts__t_bytes reads the same 32-bit d[2] counter (x32), so it
+    // fails closed on a non-representable LTS window just like ID 41.
+    metrics[1] = "lts__t_bytes.sum.per_second";
+    assert(cuptiProfilerHostEvaluateToGpuValues(&eval) == 27);
+    assert(values[0] == -1 && values[1] == -2);
     image.header.peak_lts_sps = 0;
     image.sample.end = 100000;
     assert(cuptiProfilerHostEvaluateToGpuValues(&eval) == 27);
     assert(values[0] == -1 && values[1] == -2);
+    // Zero peak is also non-representable for ID 56.
+    metrics[1] = "lts__t_bytes.sum.per_second";
+    assert(cuptiProfilerHostEvaluateToGpuValues(&eval) == 27);
+    assert(values[0] == -1 && values[1] == -2);
+    image.header.peak_lts_sps = 1081188000000ULL;
+    image.sample.end = 1000000;
+    image.sample.delta[2] = 428;
+    assert(cuptiProfilerHostEvaluateToGpuValues(&eval) == 27);
+    assert(values[0] == -1 && values[1] == -2);
+    image.sample.end = 3900000;
+    image.sample.delta[2] = 5998568;
+    assert(cuptiProfilerHostEvaluateToGpuValues(&eval) == 27);
+    assert(values[0] == -1 && values[1] == -2);
+    image.sample.end = 100000;
     metrics[1] = throughput[0];
     image.header.peak_lts_sps = 564ULL * 1903798 * 1000;
     image.sample.end = 4000000;
@@ -878,15 +897,19 @@ static void check_gb110_windows(void *h, MetricPlan plan) {
     image.sample.end = 1000000;
     image.sample.delta[3] = (uint32_t)4294967296ULL;
     assert(image.sample.delta[3] == 0);
+    // The 1 ms DRAM window fits the sector counter now, so all DRAM
+    // throughputs evaluate (delta[3] is 0) instead of rejecting.
     for (unsigned i = 3; i < 9; ++i) {
         metrics[1] = throughput[i];
-        assert(cuptiProfilerHostEvaluateToGpuValues(&eval) == 27);
-        assert(values[0] == -1 && values[1] == -2);
+        assert(!cuptiProfilerHostEvaluateToGpuValues(&eval));
+        assert(values[0] == 17 && values[1] == 0);
     }
 
-    // Half of peak at 500 us for DRAM and 100/900 us for LTS.
+    // Half of peak at 500 us for DRAM and 100/900 us for LTS. delta[3]
+    // is a raw sector count, so half peak is peak_ns/64, not /2.
     image.sample.end = 500000;
-    image.sample.delta[3] = 1982016000;
+    image.sample.delta[3] = 61938000;
+    metrics[1] = throughput[5]; // dram__throughput reads delta[3]
     assert(!cuptiProfilerHostEvaluateToGpuValues(&eval));
     assert(values[0] == 17 && values[1] == 50);
     metrics[1] = throughput[0];
@@ -938,7 +961,8 @@ static void check_stopped_peaks(void *h, uint8_t *config) {
     ProfilerHostEvaluateToGpuValues eval = {sizeof eval, NULL, h, data, sizeof image,
                                             0, metrics, 2, values};
     assert(!cuptiProfilerHostEvaluateToGpuValues(&eval));
-    assert(values[0] == 20 && values[1] == 90);
+    // names[8] is dram__bytes.sum over raw sectors: 90 * 32 bytes.
+    assert(values[0] == 20 && values[1] == 2880);
     for (unsigned i = 0; i < 9; ++i) {
         metrics[1] = throughput[i];
         values[0] = -1;
@@ -2092,7 +2116,10 @@ static void check_session_peaks(void *h, uint8_t *config) {
         ProfilerHostEvaluateToGpuValues eval = {sizeof eval, NULL, h, data, sizeof images[0],
                                                 0, metrics, 2, values};
         assert(!cuptiProfilerHostEvaluateToGpuValues(&eval));
-        assert(values[0] == (unified ? 0 : 50) && values[1] == 50);
+        // throughput[5] reads words[3] as sectors: 90 * 32 bytes in
+        // 100 us against a 1.8 MB/s peak clamps to 100%; unified has
+        // no DRAM peak, so it stays 0.
+        assert(values[0] == (unified ? 0 : 100) && values[1] == 50);
         assert(!cuptiPmSamplingDisable(&(PmSamplingDisable){sizeof(PmSamplingDisable), NULL, obj}));
     }
 }
@@ -2122,7 +2149,9 @@ static void check_full_image_peaks(void *h, uint8_t *config) {
             assert(!memcmp(saved, data, sizeof image));
         values[0] = values[1] = -1;
         assert(!cuptiProfilerHostEvaluateToGpuValues(&eval));
-        assert(values[0] == 50 && values[1] == 50);
+        // throughput[5] reads words[3] as sectors: seq*50 * 32 bytes
+        // in 100 us exceeds the 1.8 MB/s DRAM peak, so it clamps.
+        assert(values[0] == 50 && values[1] == 100);
     }
     assert(!cuptiPmSamplingCounterDataImageInitialize(&init));
     assert(!cuptiPmSamplingDecodeData(&decode));
@@ -2191,6 +2220,7 @@ static void *stream(void *arg) {
         pid_t pid = fork();
         assert(pid >= 0);
         if (!pid)
+            // Start in a fork child is rejected: the parent owns the worker.
             _exit(cuptiPmSamplingStart(&start) == 1 ? 0 : 1);
         int status;
         assert(waitpid(pid, &status, 0) == pid && WIFEXITED(status) && !WEXITSTATUS(status));
@@ -2217,8 +2247,9 @@ static void *stream(void *arg) {
         assert(sample.endTimestamp - sample.startTimestamp == 100000);
         last = sample.endTimestamp;
     }
-    double x = gpu + 1, expected[] = {10*x, 20*x, 15*x, 50, 5*x, 50*x, 80*x, 75, 90*x,
-                                     40*x, 50*x, 11*x, 12*x, 13*x, 14*x, 15, 16, 17, 18, 19};
+    // words[8..10] are raw 32-byte sectors: dram__bytes* evaluate at 32x.
+    double x = gpu + 1, expected[] = {10*x, 20*x, 15*x, 50, 5*x, 50*x, 80*x, 75, 2880*x,
+                                     1280*x, 1600*x, 11*x, 12*x, 13*x, 14*x, 15, 16, 17, 18, 19};
     double result[20] = {0};
     ProfilerHostEvaluateToGpuValues eval = {sizeof eval, NULL, h, data, sizeof data,
                                            0, names, 20, result};
@@ -2433,8 +2464,12 @@ static void check_host_plans(struct refresh_control *state) {
         assert(!cuptiPmSamplingDisable(&(PmSamplingDisable){sizeof(PmSamplingDisable), NULL, obj}));
 
         add.ppMetricNames = names;
-        assert(cuptiProfilerHostConfigAddMetrics(&add) == 27);
-        assert(!cuptiProfilerHostGetConfigImage(&image) && plan.mask == (i == 4 ? 2u : 128u));
+        // names[0] (unit 0) pairs with the tensor unit 3 on opposite
+        // banks via combo 6, so it now joins the i == 4 plan; the
+        // l1tex unit 2 plan still conflicts on the sm0 bank.
+        assert(cuptiProfilerHostConfigAddMetrics(&add) == (i == 4 ? 0 : 27));
+        assert(!cuptiProfilerHostGetConfigImage(&image)
+               && plan.mask == (i == 4 ? 3u : 128u));
         assert(!cuptiProfilerHostDeinitialize(&close));
     }
     assert(!cuptiProfilerHostInitialize(&host));
@@ -2588,7 +2623,7 @@ static void check_discovery(void) {
             }
         }
     }
-    assert(total == 58);
+    assert(total == 83);
     sub.metricType = 0;
     sub.pMetricName = "lts__t_sectors";
     assert(!cuptiProfilerHostGetSubMetrics(&sub) && sub.numOfSubmetrics == 3);
@@ -2600,6 +2635,46 @@ static void check_discovery(void) {
     assert(!cuptiProfilerHostGetMetricProperties(&prop) && !strcmp(prop.pDimUnit, "percent"));
     prop.pMetricName = "dram__throughput.avg.pct_of_peak_sustained_elapsed";
     assert(!cuptiProfilerHostGetMetricProperties(&prop) && !strcmp(prop.pDimUnit, "percent"));
+    // Exact dimensions for every new metric (IDs 42..=57), including the
+    // deduplicated tensor avg, which is now canonical ID 5.
+    {
+        static const struct { const char *name; const char *dim; } dims[] = {
+            {"sm__pipe_tensor_cycles_active.avg.pct_of_peak_sustained_elapsed", "percent"},
+            {"sm__pipe_tensor_cycles_active_realtime.avg.pct_of_peak_sustained_elapsed", "percent"},
+            {"sm__pipe_tensor_cycles_active.sum.per_second", "cycle/second"},
+            {"sm__warps_active.avg.pct_of_peak_sustained_elapsed", "percent"},
+            {"sm__warps_active.sum.per_second", "warp/second"},
+            {"sm__cycles_elapsed.sum.per_second", "cycle/second"},
+            {"sm__inst_issued.sum.per_second", "instruction/second"},
+            {"l1tex__t_sectors.sum.per_second", "sector/second"},
+            {"lts__t_sectors.sum.per_second", "sector/second"},
+            {"dram__sectors.sum.per_second", "sector/second"},
+            {"dram__sectors_read.sum.per_second", "sector/second"},
+            {"dram__sectors_write.sum.per_second", "sector/second"},
+            {"dramc__sectors.sum.per_second", "sector/second"},
+            {"dramc__sectors_read.sum.per_second", "sector/second"},
+            {"dramc__sectors_write.sum.per_second", "sector/second"},
+            {"pcie__bytes.sum.per_second", "byte/second"},
+            {"lts__t_bytes.sum.per_second", "byte/second"},
+            {"l1tex__t_bytes.sum.per_second", "byte/second"},
+            {"dram__bytes.sum.per_second", "byte/second"},
+            {"dram__bytes_read.sum.per_second", "byte/second"},
+            {"dram__bytes_write.sum.per_second", "byte/second"},
+            {"nvlrx__bytes.sum.per_second", "byte/second"},
+            {"nvltx__bytes.sum.per_second", "byte/second"},
+            {"pcie__read_bytes.sum.per_second", "byte/second"},
+            {"pcie__write_bytes.sum.per_second", "byte/second"},
+            {"sm__cycles_active.sum.per_second", "cycle/second"},
+            {"sm__cycles_active.avg.pct_of_peak_sustained_elapsed", "percent"},
+            {"sm__cycles_elapsed.avg.per_second", "cycle/second"},
+            {"sm__warps_active.avg.pct_of_peak_sustained_active", "percent"},
+            {"sm__issue_active.avg.pct_of_peak_sustained_elapsed", "percent"},
+        };
+        for (size_t i = 0; i < sizeof dims / sizeof *dims; ++i) {
+            prop.pMetricName = dims[i].name;
+            assert(!cuptiProfilerHostGetMetricProperties(&prop) && !strcmp(prop.pDimUnit, dims[i].dim));
+        }
+    }
     sub.pMetricName = prop.pMetricName = NULL;
     assert(cuptiProfilerHostGetSubMetrics(&sub) == 1);
     assert(cuptiProfilerHostGetMetricProperties(&prop) == 1);
@@ -3390,12 +3465,61 @@ static void check_generation_dispatch(void) {
     assert(!dlclose(lib));
 }
 
+// Fork while a fallback sample_worker is live: the child inherits the
+// parent's thread handle, pin and collector. Child teardown must be a
+// no-op (no pthread_join, dlclose or OpenRM ioctl on parent state) and
+// the parent must still Stop and Disable cleanly.
+static void check_fork_poll_worker(void) {
+    assert(!cuptiProfilerInitialize(&(ProfilerInitialize){sizeof(ProfilerInitialize), NULL}));
+    PmSamplingEnable enable = {sizeof enable, NULL, 0, NULL};
+    assert(!cuptiPmSamplingEnable(&enable));
+    void *obj = enable.pPmSamplingObject;
+    assert(obj);
+    MetricPlan plan = {0x52555032, 1u};
+    PmSamplingSetConfig set = {sizeof set, NULL, obj, sizeof plan, (uint8_t *)&plan,
+                               4096, 100000, 1, 0};
+    assert(!cuptiPmSamplingSetConfig(&set));
+    PmSamplingStart start = {sizeof start, NULL, obj};
+    assert(!cuptiPmSamplingStart(&start));
+    usleep(50000);
+    pid_t pid = fork();
+    assert(pid >= 0);
+    if (!pid) {
+        // Child: inherited worker is not this process's thread. Every
+        // profiler API call is rejected by check_params_header with 1
+        // (CUPTI_ERROR_INVALID_PARAMETER), without joining, dlclosing
+        // or ioctling.
+        PmSamplingStop stop = {sizeof stop, NULL, obj};
+        assert(cuptiPmSamplingStop(&stop) == 1);
+        PmSamplingDisable disable = {sizeof disable, NULL, obj};
+        assert(cuptiPmSamplingDisable(&disable) == 1);
+        // Finalize is rejected in a fork child by design; the child
+        // exits without touching parent state.
+        assert(cuptiFinalize() == 12);
+        // exit(0), not _exit(0): the ELF destructor profiler_shutdown()
+        // must run in the child and return without pthread_join on the
+        // inherited parent worker.
+        exit(0);
+    }
+    int status;
+    assert(waitpid(pid, &status, 0) == pid && WIFEXITED(status) && !WEXITSTATUS(status));
+    PmSamplingStop stop = {sizeof stop, NULL, obj};
+    assert(!cuptiPmSamplingStop(&stop));
+    PmSamplingDisable disable = {sizeof disable, NULL, obj};
+    assert(!cuptiPmSamplingDisable(&disable));
+    assert(!cuptiProfilerDeInitialize(&(ProfilerDeInitialize){sizeof(ProfilerDeInitialize), NULL}));
+}
+
 int main(int argc, char **argv) {
     const char *name = NULL;
     assert(!cuptiGetResultString(13, &name) && !strcmp(name, "CUPTI_ERROR_NOT_READY"));
     assert(!cuptiGetResultString(12, &name) && !strcmp(name, "CUPTI_ERROR_MAX_LIMIT_REACHED"));
     ProfilerInitialize init = {sizeof init, NULL};
     assert(!cuptiProfilerInitialize(&init));
+    if (argc == 2 && !strcmp(argv[1], "fork-poll")) {
+        check_fork_poll_worker();
+        return 0;
+    }
     if (argc == 2 && !strcmp(argv[1], "missing-peaks")) {
         check_missing_peak_query();
         return cuptiProfilerDeInitialize(&(ProfilerDeInitialize){sizeof(ProfilerDeInitialize), NULL});
@@ -3466,9 +3590,21 @@ int main(int argc, char **argv) {
         "sm__pipe_tensor_cycles_active.avg.pct_of_peak_sustained_elapsed",
         "sm__pipe_tensor_cycles_active_realtime.avg.pct_of_peak_sustained_elapsed"
     };
-    for (unsigned i = 0; i < 2; ++i) {
-        ProfilerHostConfigAddMetrics bad = {sizeof bad, NULL, h4, unsupported_tensor + i, 1};
+    // Metric 5 is single-pass (slot 0 + slot 3), so both spellings
+    // now configure. Use a separate host: the tensor plan's unit 3
+    // shares the sm1 bank with unit 1, which names[2] requires.
+    {
+        ProfilerHostInitialize thost = {sizeof thost, NULL, 1, "GH100", NULL, NULL};
+        assert(!cuptiProfilerHostInitialize(&thost));
+        void *th = thost.pHostObject;
+        for (unsigned i = 0; i < 2; ++i) {
+            ProfilerHostConfigAddMetrics ok = {sizeof ok, NULL, th, unsupported_tensor + i, 1};
+            assert(!cuptiProfilerHostConfigAddMetrics(&ok));
+        }
+        const char *nope[] = {"sm__throughput.avg.pct_of_peak_sustained_elapsed"};
+        ProfilerHostConfigAddMetrics bad = {sizeof bad, NULL, th, nope, 1};
         assert(cuptiProfilerHostConfigAddMetrics(&bad) == 27);
+        assert(!cuptiProfilerHostDeinitialize(&(ProfilerHostDeinitialize){sizeof(ProfilerHostDeinitialize), NULL, th}));
     }
     ProfilerHostConfigAddMetrics m4 = {sizeof m4, NULL, h4, names, 4};
     assert(!cuptiProfilerHostConfigAddMetrics(&m4));
@@ -3569,20 +3705,22 @@ int main(int argc, char **argv) {
     memcpy(full_data, &full, sizeof full);
     // Verify all 20 original metrics evaluate cleanly from the DMA samples.
     double res4[20] = {0};
-    double exp4[20] = {10, 20, 15, 50, 5, 50, 80, 75, 90, 40,
-                       50, 11, 12, 13, 14, 15, 16, 17, 18, 19};
+    // delta[8..10] are raw 32-byte sectors: dram__bytes* evaluate at 32x.
+    double exp4[20] = {10, 20, 15, 50, 5, 50, 80, 75, 2880, 1280,
+                       1600, 11, 12, 13, 14, 15, 16, 17, 18, 19};
     ProfilerHostEvaluateToGpuValues ev4 = {sizeof ev4, NULL, h4, full_data, sizeof full_data,
                                            0, names, 20, res4};
     assert(!cuptiProfilerHostEvaluateToGpuValues(&ev4));
     for (unsigned i = 0; i < 20; ++i)
         assert(res4[i] == exp4[i]);
 
-    // An image with both raw slots still lacks group 1 elapsed cycles.
+    // The full image carries slot 0 (elapsed) and slot 1 (tensor) too,
+    // so metric 5 evaluates: 5 / (20 * 4 SMSP) = 6.25%.
     for (unsigned i = 0; i < 2; ++i) {
         double value = -1;
-        ProfilerHostEvaluateToGpuValues bad = {sizeof bad, NULL, h4, full_data, sizeof full_data,
-                                               0, unsupported_tensor + i, 1, &value};
-        assert(cuptiProfilerHostEvaluateToGpuValues(&bad) == 27 && value == -1);
+        ProfilerHostEvaluateToGpuValues ok = {sizeof ok, NULL, h4, full_data, sizeof full_data,
+                                              0, unsupported_tensor + i, 1, &value};
+        assert(!cuptiProfilerHostEvaluateToGpuValues(&ok) && value == 6.25);
     }
 
     // Verify all 22 derived spellings and aliases.
@@ -3613,9 +3751,10 @@ int main(int argc, char **argv) {
         "PCI.TriageCompute.pcie__write_bytes.sum",
         "PCI.TriageCompute.pcie__write_bytes.sum.per_second",
     };
+    // dram__bytes* are sector counts scaled by 32 bytes.
     double derived_exp[22] = {
-        50.0, 5.0, 18.75, 90.0, 40.0, 50.0, 100000.0, 100000.0, 900000.0,
-        900000.0, 400000.0, 400000.0, 500000.0, 500000.0, 110000.0, 120000.0,
+        50.0, 5.0, 18.75, 2880.0, 1280.0, 1600.0, 100000.0, 100000.0, 28800000.0,
+        28800000.0, 12800000.0, 12800000.0, 16000000.0, 16000000.0, 110000.0, 120000.0,
         130000.0, 13.0, 130000.0, 140000.0, 14.0, 140000.0,
     };
     double derived_res[22] = {0};
@@ -3644,7 +3783,9 @@ int main(int argc, char **argv) {
     assert(!cuptiProfilerHostEvaluateToGpuValues(&ev_clk));
     assert(clk_vals[0] == 200000.0 && clk_vals[1] == 200000.0);
 
-    double expected_pct[9] = {40, 40, 40, 40, 50, 90, 40, 50, 90};
+    // DRAM throughput reads sector counts at 32 bytes each: the total
+    // and read/write splits saturate at 100% for this synthetic delta.
+    double expected_pct[9] = {40, 40, 40, 100, 100, 100, 100, 100, 100};
     double values[9] = {0};
     ProfilerHostEvaluateToGpuValues pct = {sizeof pct, NULL, h4, full_data,
                                           sizeof full_data, 0, throughput, 9, values};
@@ -3663,7 +3804,6 @@ int main(int argc, char **argv) {
     const char *missing[] = {
         "sm__throughput.avg.pct_of_peak_sustained_elapsed",
         "lts__t_sectors_op_read.sum", "lts__t_sectors_op_write.sum",
-        "dram__sectors_read.sum", "dram__sectors_write.sum",
         "nvlrx__throughput.avg.pct_of_peak_sustained_elapsed",
         "nvltx__throughput.avg.pct_of_peak_sustained_elapsed"
     };
@@ -3696,6 +3836,76 @@ int main(int argc, char **argv) {
         assert(results[42 + i] == expected_pct[i]);
     for (unsigned i = 0; i < 7; ++i)
         assert(results[51 + i] == extra_values[i]);
+
+    // New NVPW single-pass metrics over the same delta. The tensor avg
+    // uses the 4-SMSP watchbus exposure; dram__sectors stay 1x while
+    // dram__bytes and lts/l1tex__t_bytes scale by 32.
+    {
+        static const char *parity[] = {
+            "sm__pipe_tensor_cycles_active.avg.pct_of_peak_sustained_elapsed",
+            "sm__pipe_tensor_cycles_active_realtime.avg.pct_of_peak_sustained_elapsed",
+            "sm__pipe_tensor_cycles_active.sum.per_second",
+            "sm__pipe_tensor_cycles_active_realtime.sum.per_second",
+            "sm__warps_active.avg.pct_of_peak_sustained_elapsed",
+            "sm__warps_active.sum.per_second",
+            "sm__cycles_elapsed.sum.per_second",
+            "pcie__bytes.sum.per_second",
+            "gpu__time_duration.avg",
+            "dram__sectors.sum",
+            "dram__sectors_read.sum",
+            "dram__sectors_write.sum",
+            "dram__sectors.sum.per_second",
+            "dram__sectors_read.sum.per_second",
+            "dram__sectors_write.sum.per_second",
+            "dramc__sectors.sum",
+            "dramc__sectors_read.sum.per_second",
+            "lts__t_bytes.sum",
+            "lts__t_bytes.sum.per_second",
+            "l1tex__t_bytes.sum",
+            "l1tex__t_bytes.sum.per_second",
+        };
+        // WarpsAvgElapsed (ID 44) normalizes by d[4] * peak_warps
+        // = 20 * 20, so 100 / 400 = 25.0, unlike the tensor 6.25.
+        static const double parity_exp[] = {
+            6.25, 6.25, 50000.0, 50000.0, 25.0, 1000000.0, 200000.0, 270000.0,
+            100000.0, 90.0, 40.0, 50.0, 900000.0, 400000.0, 500000.0, 90.0,
+            400000.0, 2560.0, 25600000.0, 1600.0, 16000000.0,
+        };
+        double parity_res[sizeof parity / sizeof *parity] = {0};
+        ProfilerHostEvaluateToGpuValues pev = {sizeof pev, NULL, h4, full_data, sizeof full_data,
+                                               0, parity, sizeof parity / sizeof *parity, parity_res};
+        assert(!cuptiProfilerHostEvaluateToGpuValues(&pev));
+        for (unsigned i = 0; i < sizeof parity / sizeof *parity; ++i)
+            assert(parity_res[i] == parity_exp[i]);
+        // Fresh host: h4's plan already carries unit 1, which shares
+        // the sm1 bank with the tensor plan's unit 3. The l1tex pair
+        // (unit 2) shares the sm0 bank with the tensor plan's unit 0,
+        // so it configures on its own host too.
+        {
+            ProfilerHostInitialize phost = {sizeof phost, NULL, 1, "GH100", NULL, NULL};
+            assert(!cuptiProfilerHostInitialize(&phost));
+            ProfilerHostConfigAddMetrics pcm = {sizeof pcm, NULL, phost.pHostObject, parity, 19};
+            assert(!cuptiProfilerHostConfigAddMetrics(&pcm));
+            assert(!cuptiProfilerHostDeinitialize(&(ProfilerHostDeinitialize){sizeof(ProfilerHostDeinitialize), NULL, phost.pHostObject}));
+            ProfilerHostInitialize lhost = {sizeof lhost, NULL, 1, "GH100", NULL, NULL};
+            assert(!cuptiProfilerHostInitialize(&lhost));
+            ProfilerHostConfigAddMetrics lcm = {sizeof lcm, NULL, lhost.pHostObject, parity + 19, 2};
+            assert(!cuptiProfilerHostConfigAddMetrics(&lcm));
+            assert(!cuptiProfilerHostDeinitialize(&(ProfilerHostDeinitialize){sizeof(ProfilerHostDeinitialize), NULL, lhost.pHostObject}));
+        }
+        // A plan carrying only slot 0 rejects the tensor percentage
+        // (needs slot 1 too) and the warps average (needs peak warps
+        // but no slot dependency), cleanly.
+        uint8_t narrow_parity[sizeof(ImageHeader) + sizeof(CounterSample)];
+        memcpy(narrow_parity, full_data, sizeof narrow_parity);
+        ((ImageHeader *)narrow_parity)->plan.mask = 1u;
+        ((ImageHeader *)narrow_parity)->count = 1;
+        const char *need_tensor[1] = {parity[0]};
+        double untouched = -3.0;
+        ProfilerHostEvaluateToGpuValues deny = {sizeof deny, NULL, h4, narrow_parity,
+                                                sizeof narrow_parity, 0, need_tensor, 1, &untouched};
+        assert(cuptiProfilerHostEvaluateToGpuValues(&deny) == 27 && untouched == -3.0);
+    }
 
     // Legacy samples start immediately after the plan and count.
     MetricPlan config;

@@ -372,7 +372,9 @@ static void sampling(void) {
         ProfilerHostEvaluateToGpuValues evaluate = {
             sizeof evaluate, NULL, host.pHostObject, data, n, 0, names, 5, values};
         OK(cuptiProfilerHostEvaluateToGpuValues(&evaluate));
-        for (U i = 0; i < 5; ++i) assert(values[i] == (i == 1 ? 500 : i + 1));
+        // names[3] is dram__bytes.sum over raw 32-byte sectors.
+        for (U i = 0; i < 5; ++i)
+            assert(values[i] == (i == 1 ? 500 : i == 3 ? 128 : i + 1));
         evaluate.rangeIndex = SIZE_MAX;
         assert(cuptiProfilerHostEvaluateToGpuValues(&evaluate) == 1);
         PmSamplingDisable disable = {sizeof disable, NULL, object};

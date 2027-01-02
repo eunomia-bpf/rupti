@@ -673,8 +673,8 @@ theorem profiler_worker_sleep_before_catchup :
   requires_of_cut _ _ _ _ (List.range 17 ++ [40, 41, 42, 51]) (by decide +kernel) (by decide +kernel)
 
 theorem profiler_stop_worker_quit_before_join :
-    Requires cupti_profiler_stop_worker 24 "rupti_cupti::ffi::thread_join" "core::sync::atomic::store" :=
-  requires_of_cut _ _ _ _ (List.range 24 ++ [27, 36, 37, 38, 39]) (by decide +kernel) (by decide +kernel)
+    Requires cupti_profiler_stop_worker 30 "rupti_cupti::ffi::thread_join" "core::sync::atomic::store" :=
+  requires_of_cut _ _ _ _ (List.range 30 ++ [33, 34, 43, 44, 45, 46]) (by decide +kernel) (by decide +kernel)
 
 theorem profiler_cleanup_null_checks_before_retry :
     Requires cupti_profiler_cleanup_pm_slot_locked 5 "rupti_cupti::profiler::retry_pending_close" "core::ptr::mut_ptr::is_null" :=
@@ -700,82 +700,92 @@ theorem profiler_cleanup_slot_dispatch_part2 :
 -- slot remains held across the entire bounded cleanup, including sleeps.
 theorem profiler_shutdown_claim_slots_part1 :
     let f := cupti_profiler_profiler_shutdown
-    blockMatches f 0 "core::array::into_iter" [1, 27] ["&PROFILERS"] ∧
-    blockMatches f 1 "Goto" [2] ["iter_4 = move _1"] ∧
-    blockMatches f 2 "core::slice::iter::next" [3, 27] ["&mut iter_4", "_5 = impl_Iterator"] ∧
-    blockMatches f 3 "Switch" [4, 19, 26] ["@discriminant(_5)", "1isize: bb19"] ∧
-    blockMatches f 19 "core::sync::atomic::swap" [20, 27]
-      ["p = copy (_5 as variant Option::Some)", "_11 = &(*p).busy", "_12 = core::sync::atomic::Ordering::AcqRel",
-       "_10 = core::sync::atomic", "(move _11, const true, move _12)"] := by
+    blockMatches f 4 "core::array::into_iter" [5, 32] ["&PROFILERS"] ∧
+    blockMatches f 5 "Goto" [6] ["iter_9 = move _6"] ∧
+    blockMatches f 6 "core::slice::iter::next" [7, 32] ["&mut iter_9", "_10 = impl_Iterator"] ∧
+    blockMatches f 7 "Switch" [8, 24, 31] ["@discriminant(_10)", "1isize: bb24"] ∧
+    blockMatches f 24 "core::sync::atomic::swap" [25, 32]
+      ["p = copy (_10 as variant Option::Some)", "_16 = &(*p).busy", "_17 = core::sync::atomic::Ordering::AcqRel",
+       "_15 = core::sync::atomic", "(move _16, const true, move _17)"] := by
   decide +kernel
 
 theorem profiler_shutdown_claim_slots_part2 :
     let f := cupti_profiler_profiler_shutdown
-    blockMatches f 20 "Switch" [21, 22] ["if move _10"] ∧
-    blockMatches f 21 "Goto" [25] [] ∧
-    blockMatches f 22 "rupti_cupti::profiler::shutdown_pm_slot_locked" [23, 27]
-      ["_14 = &(*p)", "shutdown_pm_slot_locked", "(move _14)"] ∧
-    blockMatches f 23 "core::sync::atomic::store" [24, 27]
-      ["_16 = &(*p).busy", "Ordering::Release", "(move _16, const false, move _17)"] ∧
-    blockMatches f 24 "Goto" [25] [] ∧
-    blockMatches f 25 "Goto" [2] [] := by
+    blockMatches f 25 "Switch" [26, 27] ["if move _15"] ∧
+    blockMatches f 26 "Goto" [30] [] ∧
+    blockMatches f 27 "rupti_cupti::profiler::shutdown_pm_slot_locked" [28, 32]
+      ["_19 = &(*p)", "shutdown_pm_slot_locked", "(move _19)"] ∧
+    blockMatches f 28 "core::sync::atomic::store" [29, 32]
+      ["_21 = &(*p).busy", "Ordering::Release", "(move _21, const false, move _22)"] ∧
+    blockMatches f 29 "Goto" [30] [] ∧
+    blockMatches f 30 "Goto" [6] [] := by
   decide +kernel
 
 theorem profiler_shutdown_claim_hosts_part1 :
     let f := cupti_profiler_profiler_shutdown
-    blockMatches f 4 "core::array::into_iter" [5, 27] ["&HOSTS"] ∧
-    blockMatches f 5 "Goto" [6] ["iter_21 = move _18"] ∧
-    blockMatches f 6 "core::slice::iter::next" [7, 27] ["&mut iter_21", "_22 = impl_Iterator"] ∧
-    blockMatches f 7 "Switch" [8, 10, 18] ["@discriminant(_22)", "1isize: bb10"] ∧
-    blockMatches f 10 "core::sync::atomic::swap" [11, 27]
-      ["h = copy (_22 as variant Option::Some)", "_28 = &(*h).busy", "_29 = core::sync::atomic::Ordering::AcqRel",
-       "_27 = core::sync::atomic", "(move _28, const true, move _29)"] ∧
-    blockMatches f 11 "Switch" [12, 13] ["if move _27"] := by
+    blockMatches f 8 "core::array::into_iter" [9, 32] ["&HOSTS"] ∧
+    blockMatches f 9 "Goto" [10] ["iter_26 = move _23"] ∧
+    blockMatches f 10 "core::slice::iter::next" [11, 32] ["&mut iter_26", "_27 = impl_Iterator"] ∧
+    blockMatches f 11 "Switch" [12, 15, 23] ["@discriminant(_27)", "1isize: bb15"] ∧
+    blockMatches f 15 "core::sync::atomic::swap" [16, 32]
+      ["h = copy (_27 as variant Option::Some)", "_33 = &(*h).busy", "_34 = core::sync::atomic::Ordering::AcqRel",
+       "_32 = core::sync::atomic", "(move _33, const true, move _34)"] ∧
+    blockMatches f 16 "Switch" [17, 18] ["if move _32"] := by
   decide +kernel
 
 theorem profiler_shutdown_claim_hosts_part2 :
     let f := cupti_profiler_profiler_shutdown
-    blockMatches f 12 "Goto" [17] [] ∧
-    blockMatches f 13 "core::ptr::null_mut" [14, 27] ["_31 = &(*h).object", "_32 = null_mut"] ∧
-    blockMatches f 14 "core::sync::atomic::store" [15, 27]
-      ["Ordering::Release", "(move _31, move _32, move _33)"] ∧
-    blockMatches f 15 "core::sync::atomic::store" [16, 27]
-      ["_35 = &(*h).busy", "Ordering::Release", "(move _35, const false, move _36)"] ∧
-    blockMatches f 16 "Goto" [17] [] ∧
-    blockMatches f 17 "Goto" [6] [] := by
+    blockMatches f 17 "Goto" [22] [] ∧
+    blockMatches f 18 "core::ptr::null_mut" [19, 32] ["_36 = &(*h).object", "_37 = null_mut"] ∧
+    blockMatches f 19 "core::sync::atomic::store" [20, 32]
+      ["Ordering::Release", "(move _36, move _37, move _38)"] ∧
+    blockMatches f 20 "core::sync::atomic::store" [21, 32]
+      ["_40 = &(*h).busy", "Ordering::Release", "(move _40, const false, move _41)"] ∧
+    blockMatches f 21 "Goto" [22] [] ∧
+    blockMatches f 22 "Goto" [10] [] := by
   decide +kernel
 
 theorem profiler_shutdown_claim_before_cleanup :
-    Requires cupti_profiler_profiler_shutdown 22 "rupti_cupti::profiler::shutdown_pm_slot_locked"
+    Requires cupti_profiler_profiler_shutdown 27 "rupti_cupti::profiler::shutdown_pm_slot_locked"
       "core::sync::atomic::swap" :=
-  requires_of_site _ _ _ _ 19 "&(*p).busy" (List.range 20 ++ [26, 27])
+  requires_of_site _ _ _ _ 24 "&(*p).busy"
+    [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 31, 32]
     (by decide +kernel) (by decide +kernel) (by decide +kernel)
 
 theorem profiler_shutdown_claim_before_host_clear :
-    Requires cupti_profiler_profiler_shutdown 14 "core::sync::atomic::store" "core::sync::atomic::swap" :=
-  requires_of_site _ _ _ _ 10 "&(*h).busy" (List.range 11 ++ List.range' 18 10)
+    Requires cupti_profiler_profiler_shutdown 19 "core::sync::atomic::store" "core::sync::atomic::swap" :=
+  requires_of_site _ _ _ _ 15 "&(*h).busy"
+    [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 17, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32]
     (by decide +kernel) (by decide +kernel) (by decide +kernel)
 
 theorem profiler_shutdown_unlock_before_next {trace}
-    (path : Walk cupti_profiler_profiler_shutdown 22 trace 2) :
+    (path : Walk cupti_profiler_profiler_shutdown 27 trace 6) :
     ∃ b ∈ trace, chipCall "core::sync::atomic::store" "&(*p).busy" b = true :=
-  Flow.precedesBy _ _ _ [22, 23, 27] (by decide +kernel) path
+  Flow.precedesBy _ _ _ [27, 28, 32] (by decide +kernel) path
 
 theorem profiler_shutdown_host_unlock_before_next {trace}
-    (path : Walk cupti_profiler_profiler_shutdown 13 trace 6) :
+    (path : Walk cupti_profiler_profiler_shutdown 18 trace 10) :
     ∃ b ∈ trace, chipCall "core::sync::atomic::store" "&(*h).busy" b = true :=
-  Flow.precedesBy _ _ _ [13, 14, 15, 27] (by decide +kernel) path
+  Flow.precedesBy _ _ _ [18, 19, 20, 32] (by decide +kernel) path
 
 theorem profiler_shutdown_clear_initialized :
-    blockMatches cupti_profiler_profiler_shutdown 8 "core::sync::atomic::store" [9, 27]
-      ["_39 = &PROFILER_INITIALIZED", "_38 = &(*_39)", "Ordering::SeqCst", "(move _38, const false, move _40)"] ∧
-    blockMatches cupti_profiler_profiler_shutdown 9 "Return" [] [] := by
+    blockMatches cupti_profiler_profiler_shutdown 2 "core::sync::atomic::store" [3, 32]
+      ["_4 = &PROFILER_INITIALIZED", "_3 = &(*_4)", "Ordering::SeqCst", "(move _3, const false, move _5)"] ∧
+    blockMatches cupti_profiler_profiler_shutdown 3 "Goto" [14] [] ∧
+    blockMatches cupti_profiler_profiler_shutdown 12 "core::sync::atomic::store" [13, 32]
+      ["_44 = &PROFILER_INITIALIZED", "_43 = &(*_44)", "Ordering::SeqCst", "(move _43, const false, move _45)"] ∧
+    blockMatches cupti_profiler_profiler_shutdown 13 "Goto" [14] [] ∧
+    blockMatches cupti_profiler_profiler_shutdown 14 "Return" [] [] := by
   decide +kernel
 
-theorem profiler_shutdown_clear_before_return :
-    Requires cupti_profiler_profiler_shutdown 9 "Return" "core::sync::atomic::store" :=
-  requires_of_site _ _ _ _ 8 "&PROFILER_INITIALIZED" (List.range 9 ++ List.range' 10 18)
-    (by decide +kernel) (by decide +kernel) (by decide +kernel)
+theorem profiler_shutdown_clear_before_return {trace}
+    (path : Walk cupti_profiler_profiler_shutdown 0 trace 14) :
+    ∃ b ∈ trace, (b.event == "core::sync::atomic::store" &&
+      containsOperand "&PROFILER_INITIALIZED" b) = true :=
+  Flow.precedesBy _ (fun b => b.event == "core::sync::atomic::store" &&
+    containsOperand "&PROFILER_INITIALIZED" b)
+    14 [0, 1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32]
+    (by decide +kernel) path
 
 theorem profiler_shutdown_retry_guards_part1 :
     let f := cupti_profiler_shutdown_pm_slot_locked
@@ -905,106 +915,115 @@ theorem profiler_shutdown_error_clears_object {trace}
 
 theorem profiler_cleanup_pc_sampling_first :
     (cupti_profiler_profiler_cleanup.code[0]?).map Block.event =
+      some "rupti_cupti::ffi::in_fork_child" ∧
+    (cupti_profiler_profiler_cleanup.code[3]?).map Block.event =
       some "rupti_cupti::pc_sampling::pc_sampling_cleanup" := by
   decide +kernel
 
 theorem profiler_cleanup_pc_sampling_before_slots :
-    Requires cupti_profiler_profiler_cleanup 1 "core::array::into_iter"
+    Requires cupti_profiler_profiler_cleanup 4 "core::array::into_iter"
       "rupti_cupti::pc_sampling::pc_sampling_cleanup" :=
-  requires_of_cut _ _ _ _ [0] (by decide +kernel) (by decide +kernel)
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 14, 38] (by decide +kernel) (by decide +kernel)
 
 theorem profiler_cleanup_claim_before_slot :
-    Requires cupti_profiler_profiler_cleanup 26 "rupti_cupti::profiler::cleanup_pm_slot_locked"
+    Requires cupti_profiler_profiler_cleanup 30 "rupti_cupti::profiler::cleanup_pm_slot_locked"
       "core::sync::atomic::swap" :=
-  requires_of_cut _ _ _ _ (List.range 12 ++ [22, 23, 33, 34]) (by decide +kernel) (by decide +kernel)
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 37, 38]
+    (by decide +kernel) (by decide +kernel)
 
 theorem profiler_cleanup_claim_profiler_part1 :
     let f := cupti_profiler_profiler_cleanup
-    blockMatches f 1 "core::array::into_iter" [2, 34] ["&PROFILERS"] ∧
-    blockMatches f 4 "Switch" [5, 23, 33] ["@discriminant(_6)"] ∧
-    blockMatches f 23 "core::sync::atomic::swap" [24, 34]
-      ["p = copy (_6 as variant Option::Some)", "_13 = &(*p).busy", "Ordering::AcqRel",
-       "_12 = core::sync::atomic", "(move _13, const true, move _14)"] ∧
-    blockMatches f 24 "Switch" [25, 26] ["if move _12"] := by
+    blockMatches f 4 "core::array::into_iter" [5, 38] ["&PROFILERS"] ∧
+    blockMatches f 6 "core::slice::iter::next" [7, 38] ["&mut iter_6", "_7 = impl_Iterator"] ∧
+    blockMatches f 7 "Switch" [8, 27, 37] ["@discriminant(_7)", "1isize: bb27"] ∧
+    blockMatches f 27 "core::sync::atomic::swap" [28, 38]
+      ["p = copy (_7 as variant Option::Some)", "_14 = &(*p).busy", "Ordering::AcqRel",
+       "_13 = core::sync::atomic", "(move _14, const true, move _15)"] ∧
+    blockMatches f 28 "Switch" [29, 30] ["if move _13"] := by
   decide +kernel
 
 theorem profiler_cleanup_claim_profiler_part2 :
     let f := cupti_profiler_profiler_cleanup
-    blockMatches f 25 "Goto" [29] ["status_11 = const 12i32"] ∧
-    blockMatches f 26 "rupti_cupti::profiler::cleanup_pm_slot_locked" [27, 34]
-      ["_16 = &(*p); status_15 = cleanup_pm_slot_locked", "(move _16, const false)"] ∧
-    blockMatches f 27 "core::sync::atomic::store" [28, 34]
-      ["_18 = &(*p).busy", "Ordering::Release", "(move _18, const false, move _19)"] ∧
-    blockMatches f 28 "Goto" [29] ["status_11 = copy status_15"] := by
+    blockMatches f 29 "Goto" [33] ["status_12 = const 12i32"] ∧
+    blockMatches f 30 "rupti_cupti::profiler::cleanup_pm_slot_locked" [31, 38]
+      ["_17 = &(*p); status_16 = cleanup_pm_slot_locked", "(move _17, const false)"] ∧
+    blockMatches f 31 "core::sync::atomic::store" [32, 38]
+      ["_19 = &(*p).busy", "Ordering::Release", "(move _19, const false, move _20)"] ∧
+    blockMatches f 32 "Goto" [33] ["status_12 = copy status_16"] := by
   decide +kernel
 
 theorem profiler_cleanup_claim_host_part1 :
     let f := cupti_profiler_profiler_cleanup
-    blockMatches f 5 "core::array::into_iter" [6, 34] ["&HOSTS"] ∧
-    blockMatches f 8 "Switch" [9, 11, 22] ["@discriminant(_27)"] ∧
-    blockMatches f 11 "core::sync::atomic::swap" [12, 34]
-      ["h = copy (_27 as variant Option::Some)", "_33 = &(*h).busy", "Ordering::AcqRel",
-       "_32 = core::sync::atomic", "(move _33, const true, move _34)"] ∧
-    blockMatches f 12 "Switch" [13, 17] ["if move _32"] := by
+    blockMatches f 8 "core::array::into_iter" [9, 38] ["&HOSTS"] ∧
+    blockMatches f 10 "core::slice::iter::next" [11, 38] ["&mut iter_27", "_28 = impl_Iterator"] ∧
+    blockMatches f 11 "Switch" [12, 15, 26] ["@discriminant(_28)", "1isize: bb15"] ∧
+    blockMatches f 15 "core::sync::atomic::swap" [16, 38]
+      ["h = copy (_28 as variant Option::Some)", "_34 = &(*h).busy", "Ordering::AcqRel",
+       "_33 = core::sync::atomic", "(move _34, const true, move _35)"] ∧
+    blockMatches f 16 "Switch" [17, 21] ["if move _33"] := by
   decide +kernel
 
 theorem profiler_cleanup_claim_host_part2 :
     let f := cupti_profiler_profiler_cleanup
-    blockMatches f 17 "core::ptr::null_mut" [18, 34] ["_38 = &(*h).object", "_39 = null_mut"] ∧
-    blockMatches f 18 "core::sync::atomic::store" [19, 34]
-      ["Ordering::Release", "(move _38, move _39, move _40)"] ∧
-    blockMatches f 19 "core::sync::atomic::store" [20, 34]
-      ["_42 = &(*h).busy", "Ordering::Release", "(move _42, const false, move _43)"] ∧
-    blockMatches f 20 "Goto" [21] [] := by
+    blockMatches f 17 "Switch" [18, 19] ["_37 = copy rc; _36 = move _37 == const 0i32"] ∧
+    blockMatches f 18 "Goto" [20] ["rc = const 12i32"] ∧
+    blockMatches f 19 "Goto" [20] [] ∧
+    blockMatches f 20 "Goto" [25] [] ∧
+    blockMatches f 21 "core::ptr::null_mut" [22, 38] ["_39 = &(*h).object", "_40 = null_mut"] ∧
+    blockMatches f 22 "core::sync::atomic::store" [23, 38]
+      ["Ordering::Release", "(move _39, move _40, move _41)"] ∧
+    blockMatches f 23 "core::sync::atomic::store" [24, 38]
+      ["_43 = &(*h).busy", "Ordering::Release", "(move _43, const false, move _44)"] ∧
+    blockMatches f 24 "Goto" [25] [] := by
   decide +kernel
 
 -- Busy branches only record status and advance the iterator. Neither
 -- dereferences the claimed slot nor calls a cleanup or unlock operation.
 theorem profiler_cleanup_busy_skips_slot :
     let f := cupti_profiler_profiler_cleanup
-    [25, 29, 30, 31, 32, 13, 14, 15, 16, 21].all (fun pc =>
+    [29, 33, 34, 35, 36, 17, 18, 19, 20, 25].all (fun pc =>
       (f.code[pc]?).any fun b =>
         (b.event == "Goto" || b.event == "Switch") && !containsOperand "(*" b = true) := by
   decide +kernel
 
 theorem profiler_cleanup_releases_before_next {trace}
-    (path : Walk cupti_profiler_profiler_cleanup 26 trace 3) :
+    (path : Walk cupti_profiler_profiler_cleanup 30 trace 6) :
     ∃ b ∈ trace, chipCall "core::sync::atomic::store" "&(*p).busy" b = true :=
-  Flow.precedesBy _ _ _ [26, 27, 34] (by decide +kernel) path
+  Flow.precedesBy _ _ _ [30, 31, 38] (by decide +kernel) path
 
 theorem profiler_cleanup_releases_host_before_next {trace}
-    (path : Walk cupti_profiler_profiler_cleanup 18 trace 7) :
+    (path : Walk cupti_profiler_profiler_cleanup 21 trace 10) :
     ∃ b ∈ trace, chipCall "core::sync::atomic::store" "&(*h).busy" b = true :=
-  Flow.precedesBy _ _ _ [18, 19, 34] (by decide +kernel) path
+  Flow.precedesBy _ _ _ [21, 22, 23, 38] (by decide +kernel) path
 
 theorem profiler_cleanup_first_error_part1 :
     let f := cupti_profiler_profiler_cleanup
-    blockMatches f 29 "Switch" [30, 31] ["copy rc; _20 = move _21 == const 0i32"] ∧
-    blockMatches f 30 "Goto" [32] ["copy status_11; rc = move _22"] ∧
-    blockMatches f 31 "Goto" [32] [] ∧
-    blockMatches f 32 "Goto" [3] [] ∧
-    blockMatches f 13 "Switch" [14, 15] ["copy rc; _35 = move _36 == const 0i32"] := by
+    blockMatches f 33 "Switch" [34, 35] ["_22 = copy rc; _21 = move _22 == const 0i32"] ∧
+    blockMatches f 34 "Goto" [36] ["_23 = copy status_12; rc = move _23"] ∧
+    blockMatches f 35 "Goto" [36] [] ∧
+    blockMatches f 36 "Goto" [6] [] ∧
+    blockMatches f 17 "Switch" [18, 19] ["_37 = copy rc; _36 = move _37 == const 0i32"] := by
   decide +kernel
 
 theorem profiler_cleanup_first_error_part2 :
     let f := cupti_profiler_profiler_cleanup
-    blockMatches f 14 "Goto" [16] ["rc = const 12i32"] ∧
-    blockMatches f 15 "Goto" [16] [] ∧
-    blockMatches f 16 "Goto" [21] [] ∧
-    blockMatches f 21 "Goto" [7] [] ∧
-    blockMatches f 9 "rupti_cupti::profiler::finish_cleanup" [10, 34]
-      ["copy rc; _0 = finish_cleanup(move _44)"] := by
+    blockMatches f 18 "Goto" [20] ["rc = const 12i32"] ∧
+    blockMatches f 19 "Goto" [20] [] ∧
+    blockMatches f 20 "Goto" [25] [] ∧
+    blockMatches f 25 "Goto" [10] [] ∧
+    blockMatches f 12 "rupti_cupti::profiler::finish_cleanup" [13, 38]
+      ["_45 = copy rc; _0 = finish_cleanup(move _45)"] := by
   decide +kernel
 
 theorem profiler_cleanup_preserves_first_error :
-    (cupti_profiler_profiler_cleanup.code[31]?).map (containsOperand "rc =") = some false ∧
-    (cupti_profiler_profiler_cleanup.code[15]?).map (containsOperand "rc =") = some false :=
+    (cupti_profiler_profiler_cleanup.code[19]?).map (containsOperand "rc =") = some false ∧
+    (cupti_profiler_profiler_cleanup.code[35]?).map (containsOperand "rc =") = some false :=
   by decide +kernel
 
 theorem profiler_cleanup_continues_after_error {trace}
-    (path : Walk cupti_profiler_profiler_cleanup 29 trace 10) :
+    (path : Walk cupti_profiler_profiler_cleanup 33 trace 12) :
     ∃ b ∈ trace, b.event = "core::slice::iter::next" :=
-  Flow.precedes _ _ _ [29, 30, 31, 32, 3] (by decide +kernel) path
+  Flow.precedes _ _ _ [33, 34, 35, 36, 6] (by decide +kernel) path
 
 theorem profiler_cleanup_initialized_only_cleared_on_success :
     let f := cupti_profiler_finish_cleanup
@@ -1047,13 +1066,14 @@ theorem profiler_deinitialize_locked_dispatch_part2 :
 theorem profiler_deinitialize_no_reclaim :
     let f := cupti_profiler_profiler_cleanup_locked
     f.code.all (fun b => b.event != "core::sync::atomic::swap") = true ∧
-    blockMatches f 14 "rupti_cupti::profiler::cleanup_pm_slot_locked" [15, 20] ["&(*p)"] ∧
-    blockMatches f 15 "Switch" [16, 17] ["copy rc; _13 = move _14 == const 0i32"] ∧
-    blockMatches f 16 "Goto" [18] ["copy status; rc = move _15"] ∧
-    blockMatches f 10 "core::ptr::null_mut" [11, 20] ["&(*h).object"] ∧
-    blockMatches f 11 "core::sync::atomic::store" [12, 20] ["Ordering::Release"] ∧
-    blockMatches f 8 "rupti_cupti::profiler::finish_cleanup" [9, 20]
-      ["copy rc; _0 = finish_cleanup(move _29)"] := by
+    blockMatches f 18 "rupti_cupti::profiler::cleanup_pm_slot_locked" [19, 24] ["&(*p)"] ∧
+    blockMatches f 19 "Switch" [20, 21] ["_15 = copy rc; _14 = move _15 == const 0i32"] ∧
+    blockMatches f 20 "Goto" [22] ["_16 = copy status; rc = move _16"] ∧
+    blockMatches f 21 "Goto" [22] [] ∧
+    blockMatches f 14 "core::ptr::null_mut" [15, 24] ["&(*h).object"] ∧
+    blockMatches f 15 "core::sync::atomic::store" [16, 24] ["Ordering::Release"] ∧
+    blockMatches f 11 "rupti_cupti::profiler::finish_cleanup" [12, 24]
+      ["_30 = copy rc; _0 = finish_cleanup(move _30)"] := by
   decide +kernel
 
 theorem api_finalize_cleanup_status :

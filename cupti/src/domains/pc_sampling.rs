@@ -812,6 +812,11 @@ unsafe fn teardown_slot_locked(slot: &PcSessionSlot, flush_user_buf: bool) -> c_
 }
 
 pub(crate) fn pc_sampling_cleanup() -> c_int {
+    if ffi::in_fork_child() {
+        // Inherited sessions belong to the parent: never stop or close
+        // their backend streams from the child.
+        return 0;
+    }
     let mut rc = 0;
     for slot in &PC_SESSIONS {
         if slot.ctx.load(Ordering::Acquire).is_null() {

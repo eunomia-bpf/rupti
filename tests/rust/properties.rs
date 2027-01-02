@@ -329,7 +329,7 @@ fn pma_extra_and_periodic_stream_contract() {
         pm_periodic_setup_write, pm_periodic_start_index, pm_periodic_stop_write,
         pm_periodic_ticks, pma_record_apply, pmm_domains, pmm_extra_registers,
         pmm_metric_program_write, pmm_metric_program_write_for, pmm_stream_slot_tpc,
-        pmm_stream_tpc_slot, pmm_stream_unit, pmm_tpc_mux_write, pmm_unit_mux_write, valid,
+        pmm_stream_tpc_slot, pmm_stream_unit, pmm_tpc_mux_write, pmm_unit_mux_write, sm_mux, valid,
         ChipProfile, RegOp, Variant, PMA_TAG_FBP, PMA_TAG_FBP_LTS, PMA_TAG_FBP_LTS_HIT,
         PMA_TAG_SM0, PMA_TAG_SM1, PMA_TAG_SM_ACTIVE, PMA_TAG_SM_L1, PMA_TAG_SM_STALL_BAR,
         PMA_TAG_SM_STALL_LSB, PMA_TAG_SM_STALL_MATH, PMA_TAG_SM_STALL_SSB, PMA_TAG_SM_STALL_WAIT,
@@ -502,7 +502,17 @@ fn pma_extra_and_periodic_stream_contract() {
         }
         assert!(pmm_tpc_mux_write(v, 63, 0, 0).is_none());
         assert!(pmm_tpc_mux_write(v, 0, 16, 0).is_none());
-        assert!(pmm_tpc_mux_write(v, 0, 0, 6).is_none());
+        assert!(pmm_tpc_mux_write(v, 0, 0, 8).is_none());
+        // Cross-bank combos 6 (slot 0 + slot 3) and 7 (slot 2 + slot 1)
+        // program disjoint PMM banks and selector bytes in one write.
+        assert_eq!(
+            pmm_tpc_mux_write(v, 0, 0, 6).unwrap().1,
+            sm_mux(v, 0) | sm_mux(v, 3)
+        );
+        assert_eq!(
+            pmm_tpc_mux_write(v, 0, 0, 7).unwrap().1,
+            sm_mux(v, 2) | sm_mux(v, 1)
+        );
 
         let mut seen_tags = std::collections::BTreeSet::new();
         let mut seen_bases = std::collections::BTreeSet::new();
@@ -1737,7 +1747,41 @@ fn pr_d_verified_profiler_ops() {
     assert_eq!(rate_per_second(20, 100_000), (20_000_000_000, 100_000));
     assert_eq!(
         rate_per_second(u32::MAX, 1).0,
-        u32::MAX as u64 * 1_000_000_000
+        u32::MAX as u128 * 1_000_000_000
+    );
+    // A 32-byte-sector count scaled to bytes/s must not wrap at u32::MAX.
+    assert_eq!(
+        eval_metric_with_peaks(
+            24,
+            &[
+                0,
+                0,
+                0,
+                u32::MAX,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0
+            ],
+            48,
+            1,
+            2,
+            10_000_000,
+            20_000_000
+        ),
+        (u32::MAX as u128 * 32 * 1_000_000_000, 1)
     );
     assert_eq!(avg_rate_per_second(42, 0, 2), (0, 1));
     assert_eq!(
@@ -1780,17 +1824,18 @@ fn pr_d_verified_profiler_ops() {
         eval_metric_with_peaks(23, &d, 48, 100_000, 2, 10_000_000, 20_000_000),
         (20_000_000_000, 200_000)
     ); // gpc clock (2 SM0 parts -> 100 kHz)
+       // d[3], d[9], d[10] are raw 32-byte sectors: byte rates scale by 32.
     assert_eq!(
         eval_metric_with_peaks(24, &d, 48, 100_000, 2, 10_000_000, 20_000_000),
-        (18_000_000_000, 100_000)
+        (576_000_000_000, 100_000)
     ); // dram bytes/s
     assert_eq!(
         eval_metric_with_peaks(25, &d, 48, 100_000, 2, 10_000_000, 20_000_000),
-        (10_000_000_000, 100_000)
+        (320_000_000_000, 100_000)
     ); // dram read B/s
     assert_eq!(
         eval_metric_with_peaks(26, &d, 48, 100_000, 2, 10_000_000, 20_000_000),
-        (8_000_000_000, 100_000)
+        (256_000_000_000, 100_000)
     ); // dram write B/s
     assert_eq!(
         eval_metric_with_peaks(27, &d, 48, 100_000, 2, 10_000_000, 20_000_000),
@@ -2823,16 +2868,19 @@ fn memory_peak_reference_and_limits() {
             eval_metric_with_peaks(id, &d, 64, 100_000, 2, bps, sps)
         );
     }
-    for (id, reference, tolerance) in [
-        (31, 34.59343, 0.00001),
-        (32, 87.775, 0.001),
-        (33, 45.106, 0.001),
-        (34, 42.67, 0.001),
-    ] {
-        let (n, q) = eval_metric_with_peaks(id, &d, 64, 100_000, 2, bps, sps);
-        assert!((n as f64 / q as f64 - reference).abs() < tolerance);
+    // d[3]/d[9]/d[10] are sectors: at 32 bytes each these counts exceed
+    // the sustained DRAM peak and clamp to 100%.
+    for id in 32..=34 {
+        assert_eq!(
+            eval_metric_with_peaks(id, &d, 64, 100_000, 2, bps, sps),
+            (100, 1)
+        );
         assert_eq!(rupti::pma::eval_metric(id, &d, 64, 100_000, 2), (0, 1));
     }
+    let mut sub = [0; 20];
+    sub[3] = 10_000_000;
+    let (n, q) = eval_metric_with_peaks(32, &sub, 64, 100_000, 2, bps, sps);
+    assert!((n as f64 / q as f64 - 40.364).abs() < 0.01);
     for (v, rate) in [
         (Legacy, 0),
         (Volta, 1),
@@ -2891,10 +2939,12 @@ fn gb110_throughput_windows() {
     );
     let (n, q) = throughput_pct_of_peak(5_000_000_000, lts, 10_000_000);
     assert_eq!(n, (5_000_000_000u128 * 100 * q / 10_811_880_000) as u64);
+    // Sector counts fit the 32x DRAM window even at 1 ms, so a zero
+    // sector count evaluates to an exact zero percentage.
     for id in 32..=34 {
         assert_eq!(
             eval_metric_with_peaks(id, &d, 64, 1_000_000, 1, dram, lts),
-            (0, 1)
+            (0, 100_000_000)
         );
     }
     // A 102% tag burst wraps even though sustained throughput alone fits.
@@ -2923,7 +2973,13 @@ fn gb110_throughput_windows() {
         } else {
             fits(peak, ns)
         });
-        d[slot] = (peak * ns / 2_000_000_000) as u32;
+        // DRAM slots are sector counts: half peak in sectors is 32x fewer.
+        d[slot] = (peak * ns
+            / (if id == 31 {
+                2_000_000_000
+            } else {
+                64_000_000_000
+            })) as u32;
         assert_eq!(
             eval_metric_with_peaks(id, &d, 64, ns, 1, dram, lts),
             (5_000_000_000, 100_000_000)
@@ -2979,7 +3035,7 @@ fn cpol_watchbus_and_mux_fields() {
         variant, Variant::*,
     };
     assert_eq!(periodic_metric_slot_mask(4), 1 << 1);
-    assert_eq!(periodic_metric_slot_mask(5), 0);
+    assert_eq!(periodic_metric_slot_mask(5), (1 << 1) | (1 << 4));
     if let Some(dir) = std::env::var_os("RUPTI_CPOL_DIR") {
         cpol::check(std::path::Path::new(&dir));
     }
@@ -3230,6 +3286,14 @@ fn partition_tick_requires_exact_counts_and_representable_deltas() {
     assert_eq!(requested_routes(u32::MAX, 0x83), 0);
     assert_eq!(requested_routes(u32::MAX, 0x71), 3);
     assert_eq!(requested_routes(u32::MAX, 0x82), 12);
+    // Cross-bank pairs are conflict-free: required counter bits for
+    // {slot 0, slot 3} (0x51|0x02) select slot bits 0x09, and for
+    // {slot 2, slot 1} (0x80|0x20) select slot bits 0x06.
+    assert_eq!(requested_routes(u32::MAX, 0x53), 0x09);
+    assert_eq!(requested_routes(u32::MAX, 0xa0), 0x06);
+    // Same-bank pairs are rejected: {slot 0, slot 2} and {slot 1, slot 3}.
+    assert_eq!(requested_routes(u32::MAX, 0xd1), 0);
+    assert_eq!(requested_routes(u32::MAX, 0x22), 0);
 }
 
 #[test]
@@ -3237,7 +3301,9 @@ fn metric_descriptors_cover_valid_slots_and_widen_pcie() {
     use rupti::pma::*;
     let mut selected = 0;
     for id in (0..=64).chain([u32::MAX]) {
-        let enabled = id <= 41 && id != 5;
+        // Canonical IDs 0..=41 and 43..=57; ID 42 was deduplicated into
+        // canonical ID 5 (tensor avg pct of peak sustained elapsed).
+        let enabled = id <= 41 || (43..=57).contains(&id);
         assert_eq!(formula(id).is_some(), enabled);
         let bit = formula_bit(id);
         if enabled {
@@ -3252,14 +3318,318 @@ fn metric_descriptors_cover_valid_slots_and_widen_pcie() {
             assert_eq!(bit, 0);
         }
     }
-    assert_eq!(selected.count_ones(), 41);
+    assert_eq!(selected.count_ones(), 57);
+    assert_eq!(formula(42), None);
+    assert_eq!(formula(5), Some(Formula::Counter(5)));
+    // Metric 5 is the canonical tensor avg: d[1] / (4 * d[4]).
+    assert_eq!(
+        eval_formula(
+            5,
+            &[0, 40, 0, 0, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+            64,
+            1000,
+            2,
+            0,
+            0
+        ),
+        (100, 1)
+    );
+    assert_eq!(
+        eval_formula(
+            5,
+            &[0, 20, 0, 0, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+            64,
+            1000,
+            2,
+            0,
+            0
+        ),
+        (2_000, 40)
+    );
+    // WarpsAvgElapsed: d[6] / (d[4] * peak), not clamped by peak alone.
+    let d1600: [u32; 20] = std::array::from_fn(|i| {
+        if i == 4 {
+            100
+        } else if i == 6 {
+            1600
+        } else {
+            0
+        }
+    });
+    assert_eq!(
+        eval_formula(44, &d1600, 64, 1000, 2, 0, 0),
+        (1600 * 100, 6400)
+    );
+    let d0: [u32; 20] = std::array::from_fn(|i| if i == 6 { 1600 } else { 0 });
+    assert_eq!(eval_formula(44, &d0, 64, 1000, 2, 0, 0), (0, 1));
+    assert_eq!(formula(44), Some(Formula::WarpsAvgElapsed));
+    assert_eq!(formula_slots(Formula::WarpsAvgElapsed), (1 << 4) | (1 << 6));
+    assert_eq!(metric_slot_mask(44), (1 << 4) | (1 << 6));
+    assert_eq!(metric_slot_mask(5), (1 << 1) | (1 << 4));
+    assert_eq!(metric_slot_mask(42), 0);
+    assert_eq!(formula(43), Some(Formula::Rate(1)));
+    assert_eq!(formula(45), Some(Formula::Rate(6)));
+    assert_eq!(formula(46), Some(Formula::Rate(4)));
+    assert_eq!(formula(53), Some(Formula::Rate(3)));
+    assert_eq!(formula(54), Some(Formula::Rate(9)));
+    assert_eq!(formula(55), Some(Formula::Rate(10)));
+    assert_eq!(formula(56), Some(Formula::TBytesRate(2)));
+    assert_eq!(formula_slots(Formula::Rate(6)), 1 << 6);
+    assert_eq!(formula_slots(Formula::Rate(4)), 1 << 4);
+    assert_eq!(
+        eval_formula(
+            43,
+            &[0, 100, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+            64,
+            2000,
+            2,
+            0,
+            0
+        ),
+        (100_000_000_000, 2000)
+    );
+    assert_eq!(
+        eval_formula(
+            45,
+            &[0, 0, 0, 0, 0, 0, 100, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+            64,
+            2000,
+            2,
+            0,
+            0
+        ),
+        (100_000_000_000, 2000)
+    );
+    assert_eq!(
+        eval_formula(
+            46,
+            &[0, 0, 0, 0, 100, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+            64,
+            2000,
+            2,
+            0,
+            0
+        ),
+        (100_000_000_000, 2000)
+    );
+    assert_eq!(
+        eval_formula(
+            53,
+            &[0, 0, 0, 100, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+            64,
+            2000,
+            2,
+            0,
+            0
+        ),
+        (100_000_000_000, 2000)
+    );
     assert_eq!(
         eval_formula(36, &[u32::MAX; 20], 0, 1, 0, 0, 0),
-        (2 * u64::from(u32::MAX), 1)
+        (2 * u128::from(u32::MAX), 1)
     );
     assert_eq!(
         eval_formula(35, &[0; 20], 0, u64::MAX, 0, 0, 0),
-        (u64::MAX, 1)
+        (u128::from(u64::MAX), 1)
+    );
+    // Sector-to-byte conversions at the u32::MAX boundary.
+    assert_eq!(
+        eval_formula(
+            9,
+            &[
+                0,
+                0,
+                0,
+                u32::MAX,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0
+            ],
+            0,
+            1,
+            0,
+            0,
+            0
+        ),
+        (u32::MAX as u128 * 32, 1)
+    );
+    assert_eq!(
+        eval_formula(
+            48,
+            &[
+                0,
+                0,
+                0,
+                u32::MAX,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0
+            ],
+            0,
+            1,
+            0,
+            0,
+            0
+        ),
+        (u32::MAX as u128, 1)
+    );
+    assert_eq!(
+        eval_formula(
+            52,
+            &[
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                u32::MAX,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0
+            ],
+            0,
+            1,
+            0,
+            0,
+            0
+        ),
+        (u32::MAX as u128 * 32, 1)
+    );
+    assert_eq!(
+        eval_formula(
+            57,
+            &[
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                u32::MAX,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0
+            ],
+            0,
+            1,
+            0,
+            0,
+            0
+        ),
+        (u32::MAX as u128 * 32 * 1_000_000_000, 1)
+    );
+    assert_eq!(
+        eval_formula(
+            53,
+            &[
+                0,
+                0,
+                0,
+                u32::MAX,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0
+            ],
+            0,
+            1,
+            0,
+            0,
+            0
+        ),
+        (u32::MAX as u128 * 1_000_000_000, 1)
+    );
+    assert_eq!(
+        eval_formula(
+            24,
+            &[
+                0,
+                0,
+                0,
+                u32::MAX,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0
+            ],
+            0,
+            1,
+            0,
+            0,
+            0
+        ),
+        (u32::MAX as u128 * 32 * 1_000_000_000, 1)
     );
 }
 

@@ -363,7 +363,9 @@ private lemma tpc_values (v : Variant) (slot : U32) :
      | 2#uscalar => sm_mux v (5#32#uscalar : U32)
      | 3#uscalar => sm_mux v (6#32#uscalar : U32)
      | 4#uscalar => sm_mux v (7#32#uscalar : U32)
-     | _ => sm_mux v (8#32#uscalar : U32))
+     | 5#uscalar => sm_mux v (8#32#uscalar : U32)
+     | 6#uscalar => do let a ← sm_mux v (0#32#uscalar : U32); let b ← sm_mux v (3#32#uscalar : U32); ok (a ||| b)
+     | _ => do let a ← sm_mux v (2#32#uscalar : U32); let b ← sm_mux v (1#32#uscalar : U32); ok (a ||| b))
     ⦃ x => (x &&& ~~~(smMask v)) = 0#u32 ∧
       (v = .Hopper ∨ v = .Gb100 → x &&& 0x80000000#u32 = 0x80000000#u32) ⦄ := by
   split <;> cases v <;> simp [sm_mux, global_simps] <;> decide
@@ -371,7 +373,7 @@ private lemma tpc_values (v : Variant) (slot : U32) :
 theorem pmm_tpc_mux_write_spec (v : Variant) (gpc local_tpc slot : U32) :
     pmm_tpc_mux_write v gpc local_tpc slot ⦃ r =>
       ∀ off val mask, r = .Some (off, val, mask) →
-        gpc.val < 63 ∧ local_tpc.val < 16 ∧ slot.val < 6 ∧
+        gpc.val < 63 ∧ local_tpc.val < 16 ∧ slot.val < 8 ∧
         off.val % 4 = 0 ∧ off.val + 4 ≤ 0x2000000 ∧
         mask = smMask v ∧ (val.bv &&& ~~~mask.bv) = 0#32 ∧
         ((v = .Gb100 ∨ v = .Hopper) → val &&& 0x80000000#u32 = 0x80000000#u32) ∧
@@ -386,12 +388,12 @@ theorem pmm_tpc_mux_write_spec (v : Variant) (gpc local_tpc slot : U32) :
     by_cases hp : local_tpc ≥ 16#u32
     · simp [hp, global_simps]
     · simp only [hp, ↓reduceIte]
-      by_cases hs : slot ≥ 6#u32
+      by_cases hs : slot ≥ 8#u32
       · simp [hs, global_simps]
       · simp only [hs, ↓reduceIte]
         have hglt : gpc.val < 63 := by scalar_tac
         have hplt : local_tpc.val < 16 := by scalar_tac
-        have hslt : slot.val < 6 := by scalar_tac
+        have hslt : slot.val < 8 := by scalar_tac
         apply spec_bind (tpc_values v slot)
         intro val hv
         cases v <;> try (solve | simp [global_simps])

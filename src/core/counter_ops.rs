@@ -1242,11 +1242,25 @@ pub fn exec_stream_batch_ops<O: CounterOs>(
 }
 
 // The diagnostic probe assigns a distinct rank to each group. A metric
-// plan uses the same verified selector fields for every active TPC.
+// plan uses the same verified selector fields for every active TPC: the
+// SM slots present in `required` pick one combo code, where 6 and 7 are
+// the cross-bank pairs (slot 0 + slot 3, slot 2 + slot 1) whose banks
+// and selector bytes are disjoint.
 fn mux_group(required: u32, rank: u32) -> u32 {
     if required == 0 {
-        rank
-    } else if required & 0x82 != 0 {
+        return rank;
+    }
+    // `required` is a counter mask: stream slot 0 supplies delta bits
+    // 0/4/6, slot 1 bit 5, slot 2 bit 7, slot 3 bit 1.
+    let slot0 = required & 0x51 != 0;
+    let slot1 = required & 0x20 != 0;
+    let slot2 = required & 0x80 != 0;
+    let slot3 = required & 0x02 != 0;
+    if slot0 && slot3 {
+        6
+    } else if slot2 && slot1 {
+        7
+    } else if slot2 || slot3 {
         1
     } else {
         0
@@ -1268,11 +1282,21 @@ fn mux_op(
     pma::pmm_tpc_mux_write(v, g, local, mux_group(required, group))
 }
 
+// Combo codes 6 and 7 program both SM banks, so their slot mask is
+// the union of the two banks' masks.
+fn mux_combo_slot_mask(code: u32) -> u32 {
+    match code {
+        6 => (1 << 0) | (1 << 3),
+        7 => (1 << 2) | (1 << 1),
+        _ => pma::pmm_tpc_mux_slot_mask(code),
+    }
+}
+
 fn mux_slots(v: pma::Variant, i: u32, required: u32) -> u32 {
     if i < 10 {
         pma::mux_slots_for(v, i)
     } else {
-        pma::pmm_tpc_mux_slot_mask(mux_group(required, i - 10))
+        mux_combo_slot_mask(mux_group(required, i - 10))
     }
 }
 

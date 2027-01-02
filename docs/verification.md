@@ -8,16 +8,16 @@ by `cfg(charon)`. Both builds call the same reservation, ordering, admission,
 epoch and graph planning functions. The native adapter still issues the
 atomic instructions. Extraction does not translate C, assembly or driver calls.
 
-The build checks **3,259 theorems** across **31,717 audited declarations**.
+The build checks **3,327 theorems** across **32,207 audited declarations**.
 
-- **Executable value semantics** cover **675/675 production functions**
-  (**945/945** including 270 generated loop definitions and bodies). All 17
+- **Executable value semantics** cover **679/679 production functions**
+  (**949/949** including 270 generated loop definitions and bodies). All 17
   modules under `src/core/` and the native atomic adapter forbid unsafe code.
-- **Control-flow dominance** covers **2,968 distinct MIR bodies** and
-  **39,413 blocks** across
+- **Control-flow dominance** covers **2,975 distinct MIR bodies** and
+  **39,735 blocks** across
   **48/48 production Rust files** under `src/` and `cupti/src/`, including all
   **8 files** in `src/ffi/`. [RuntimeOrder.lean](../verification/Rupti/RuntimeOrder.lean)
-  and its [imported modules](../verification/Rupti/Proofs/RuntimeOrder) contain **1,297** kernel-checked `Requires` claims in **1,295** theorems.
+  and its [imported modules](../verification/Rupti/Proofs/RuntimeOrder) contain **1,304** kernel-checked `Requires` claims in **1,302** theorems.
   Two theorems each cover two device identity checks. These proofs establish
   call ordering at selected OS, FFI, ioctl, atomic, DMA and CUPTI boundaries
   on x86-64 Linux. Branch polarity outside explicit checks, AArch64-specific
@@ -86,19 +86,20 @@ prove scheduler progress, every thread interleaving or hardware completion.
 
 The [sampling proofs](../verification/Rupti/Proofs/Sampling.lean) cover
 DRAM and LTS peak rates, counter selection and percentage arithmetic.
-Both guards require a nonzero rate. For DRAM, `throughput_window_representable_exact`
-checks `peak × elapsed_ns ≤ (2³² − 1) × 10⁹` at the physical wire rate.
-For LTS, `lts_window_representable_exact` proves the stricter test with
-`peak × 4 × elapsed_ns` on the left. Dividing the fixed limit by four
-keeps the product within 128 bits for all 64-bit inputs.
-`lts_window_representable_sound` proves that every count up to 400% of
-sustained throughput fits in 32 bits in an accepted window. This guarantee
-assumes bursts stay within 4× sustained throughput. Formula 31 uses the sustained
-rate for normalization. Formulas 32–34 use the DRAM rate. Missing peaks
-yield 0% for DMA and v1 images. Formula 41 requires a nonzero LTS peak
-even on v1 images. Without that bound, CUPTI returns 27 before copying
-any values. The 96-byte full snapshot
-and 104-byte sample retain 32-bit counters, so DRAM wraps at 4 GiB.
+Both guards require a nonzero rate. For DRAM, `dram_window_representable_exact`
+checks `peak × elapsed_ns ≤ (2³² − 1) × 32 × 10⁹`; the 32-byte sector
+scale gives a 128 GiB wrap bound. For LTS, `lts_window_representable_exact`
+proves the stricter test with `peak × 4 × elapsed_ns` on the left. Dividing
+the fixed limit by four keeps the product within 128 bits for all 64-bit
+inputs. `lts_window_representable_sound` proves that every count up to 400%
+of sustained throughput fits in 32 bits in an accepted window. This guarantee
+assumes bursts stay within 4× sustained throughput. Formula 31 uses the
+sustained rate for normalization. Formulas 32–34 use the DRAM rate. Missing
+peaks yield 0% for DMA and v1 images. Formulas 41
+(`lts__t_sectors.sum.per_second`) and 56 (`lts__t_bytes.sum.per_second`)
+share the nonzero LTS peak and wrap gate even on v1 images. Without that
+bound, CUPTI returns 27 before copying any values. The 96-byte full snapshot
+and 104-byte sample retain 32-bit counters, so DRAM wraps at 128 GiB.
 
 For a window above its bound, `eval_metric_with_peaks` returns `(0, 1)`
 for the affected throughput metrics. CUPTI checks the window before
@@ -316,7 +317,7 @@ reloads that reuse the profiler table address and serial number.
 Bit 31 marks borrowed polling.
 Separate register and PTIMER reads can understate the counter interval
 if the first timestamp is delayed. Borrowed sessions skip peak queries
-and store zero rates. For IDs 31–34 and 41 the flag sets the wrap risk before
+and store zero rates. For IDs 31–34, 41 and 56 the flag sets the wrap risk before
 the rate checks. The rejection path returns 27 without evaluating that
 metric or copying any results. Legacy v1 readers supply a zero tag.
 
@@ -529,8 +530,10 @@ and covered by one set of routes. The host plan checks, owned SetConfig
 and owned sizing with nonzero dependencies apply this condition.
 Duration sizing needs only timestamps.
 `one_tpc_mask` removes bits 1 and 7 without a second TPC.
-`periodic_tensor_sum_only` excludes metric 5 because group 1 has no
-elapsed slot of its own. Bit 5 in the raw mask denotes issued instructions.
+`periodic_metric_slot_masks` maps metric 5 to slot mask 18 (bits 1 and
+4): the periodic image programs the slot 0 + slot 3 combination in a
+single pass, so metric 5 needs no second elapsed word. Bit 5 in the
+raw mask denotes issued instructions.
 `sparse_peripherals` checks the availability mask. The owned collector
 queries OpenRM `FB_GET_INFO_V2` indices `0x19` (FBP count), `0x1a` (FBP mask), `4` (FBPA)
 and `0x22` (LTC). Only count 1 and mask 1 establish the supported
@@ -1009,17 +1012,17 @@ Blank and comment-only lines are excluded.
 
 | Production source | SLOC |
 | --- | ---: |
-| Verified safe Rust modules (`src/core/`) | 11,725 |
+| Verified safe Rust modules (`src/core/`) | 11,812 |
 | Native atomic adapter (`src/ffi/atomic.rs`) | 113 |
 | Thin C ABI/OS/ioctl boundary & build script (`src/ffi/`, `src/lib.rs`, `build.rs`) | 2,840 |
-| CUPTI layer, wrapper inputs and build script (`cupti/`) | 23,431 |
+| CUPTI layer, wrapper inputs and build script (`cupti/`) | 23,475 |
 | Public headers | 217 |
-| Total | 38,326 |
+| Total | 38,457 |
 
-The verified core accounts for **30.59%** of production SLOC. The native
-TCB accounts for **26,601 SLOC (69.41%)**, including the 113-line atomic
-adapter and 26,488 SLOC at the FFI/C boundary. The ratio of verified core
-to FFI/C is 0.443. Rust FFI and CUPTI contain
+The verified core accounts for **30.71%** of production SLOC. The native
+TCB accounts for **26,645 SLOC (69.29%)**, including the 113-line atomic
+adapter and 26,532 SLOC at the FFI/C boundary. The ratio of verified core
+to FFI/C is 0.445. Rust FFI and CUPTI contain
 **2,134** `unsafe` blocks, zero `transmute` uses and a maximum cyclomatic
 complexity of 20. Counting the core as well gives the same maximum.
 `metric_value` and `metric_control` each score 10. The same method gives 14 for `stream_start_slot_ops`, 18 for `start_attempt_ops`,
@@ -1028,10 +1031,13 @@ complexity of 20. Counting the core as well gives the same maximum.
 Programming scores 14 in `program_rank_ops`. The drain helpers reach 20 in `drain_client_ops`, 16 in
 `drain_batches_ops` and 16 in `drain_span_ops`. Other core drain helpers score at
 most 10. In CUPTI, `drain_dma_samples` scores 18, `pull_dma_samples` 10,
-`stop_worker` 13 and `decode_completion` 8.
+`stop_worker` 15 and `decode_completion` 8.
 Refs [#86](https://github.com/eunomia-bpf/rupti/issues/86). Live-GPU
-SM-per-TPC roll-up calibration, multi-FBP addresses, NVLink routing,
-Tensor utilization percentages and DRAM unit verification remain open.
+SM-per-TPC roll-up calibration, multi-FBP addresses and NVLink routing
+remain open. The multi-FBP unicast stride and NVLink PMM hardware
+calibration are explicitly still open in #86; DRAM byte versus sector
+scaling is settled in code by the 32-byte sector scale in
+`sector_rate`.
 The inherited snapshot worker calls `pthread_join` without a timeout.
 Bounding that shutdown wait remains a follow-up outside these proofs.
 Both x86-64 CUPTI profiles have **66 bytes** of

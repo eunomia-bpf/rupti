@@ -29,13 +29,13 @@ to any later revision.
 
 | Check | Result |
 | --- | --- |
-| Lean audit | 3,259 theorems across 31,717 audited declarations. Zero proof holes. Only `propext`, `Classical.choice` and `Quot.sound` were allowed. |
+| Lean audit | 3,327 theorems across 32,207 audited declarations. Zero proof holes. Only `propext`, `Classical.choice` and `Quot.sound` were allowed. |
 | Extraction and mutation tests | The generated files matched byte for byte. All three original proofs passed and all three mutations were rejected. |
-| Module checks | All 80 compiled module hashes matched. The largest observed peak RSS was 7,967,956 KiB (7.60 GiB) for `RuntimeOrder/Ownership.lean`. The two activity configuration modules used 2,855,648 KiB (core) and 5,302,784 KiB (runtime). |
-| Extracted functions | 675/675 production, 945/945 including 270 loop definitions and bodies |
-| Control flow | 2,968 MIR bodies and 39,413 blocks across 48/48 Rust files, 1,297 `Requires` claims in 1,295 theorems |
-| Production code | 38,326 SLOC, including 11,725 verified core (30.59%) and 26,601 native TCB (69.41%) |
-| Native code | 26,488 FFI/C SLOC (2,840 FFI, 23,431 CUPTI, 217 headers) and 113 atomic adapter SLOC |
+| Module checks | All 81 compiled module hashes matched. The largest observed peak RSS was 7,967,956 KiB (7.60 GiB) for `RuntimeOrder/Ownership.lean`. The two activity configuration modules used 2,855,648 KiB (core) and 5,302,784 KiB (runtime). |
+| Extracted functions | 679/679 production, 949/949 including 270 loop definitions and bodies |
+| Control flow | 2,975 MIR bodies and 39,735 blocks across 48/48 Rust files, 1,304 `Requires` claims in 1,302 theorems |
+| Production code | 38,457 SLOC, including 11,812 verified core (30.71%) and 26,645 native TCB (69.29%) |
+| Native code | 26,532 FFI/C SLOC (2,840 FFI, 23,475 CUPTI, 217 headers) and 113 atomic adapter SLOC |
 | Rust FFI and CUPTI | 2,134 `unsafe` blocks, zero `transmute` uses, maximum cyclomatic complexity 20 |
 | Production Rust cyclomatic complexity | Maximum 20, including 10 for `metric_value`, 14 for `stream_start_slot_ops`, 18 for `start_attempt_ops` and 12 for `discard_stream_backlog_ops` |
 | Rust tests | 57 `cargo test --workspace` test results passed (53 rupti + 4 rupti-cupti, one filtered subprocess run). All 6 PM tests also passed in release mode. |
@@ -131,9 +131,10 @@ sector request on GB202 and the DRAM pass group on GB20B.
 
 NVIDIA also scheduled Tensor active cycles plus elapsed in one pass.
 Active cycles use SM_A (32). Elapsed uses 32 on AD102/AD103, GH100 and GB100/GB110
-and 33 on GB202 and GB20B. The collector's 96-byte snapshot has only
-one elapsed slot, from group 0. It therefore exposes the group-1 Tensor
-sum and omits utilization (metric 5). Raw slot 5 is issued instructions.
+and 33 on GB202 and GB20B. The periodic image programs the slot 0 +
+slot 3 combination in a single pass, so it exposes both the group-1
+Tensor sum and utilization (metric 5, slot mask 18). Raw slot 5 is
+issued instructions.
 
 On GB100 and GB110, API 130001 assigns PCIe to unit `0x0c` in domain
 29 (`0x1617`), NVLink RX to unit `0x59` in domain 26 (`0x46`) and TX
@@ -152,7 +153,8 @@ GB20B need both `0x86` and `0x8b` mux passes for long scoreboard.
 The periodic collector therefore omits all five percentages (bits
 15–19), NVLink (11–12) and L2 hit rate (8), whose hit selector
 conflicts with total sectors. [#86](https://github.com/eunomia-bpf/rupti/issues/86)
-tracks these, Tensor utilization and device-wide aggregation. The two-TPC masks are
+tracks these and device-wide aggregation. Tensor utilization (metric 5) is
+supported. The two-TPC masks are
 `0x66ff` on AD102/AD103, GH100, GB100/GB110 and GB202 and `0xf7` on GB20B.
 A single TPC removes bits 1 and 7, leaving `0x667d` and `0x75`.
 These are upper bounds. Owned collectors query active FBP, FBPA and LTC
@@ -167,17 +169,22 @@ integrated GB20B. Start rejects unsupported requests before register writes.
 
 On GH100, GB100, GB110 and GB202, both `dram__bytes.sum` and
 `dram__sectors.sum` resolve to the same two raw dependencies
-(`0xe42e76f09e2bbb05`, `0x7171b3448135ef04`). The decoder currently
-passes the raw event counts through unchanged. Establishing their
-byte versus sector scale still requires a known-size transfer on live hardware.
-The configuration comparison establishes register contents
-only. It provides no new performance or accuracy measurements.
+(`0xe42e76f09e2bbb05`, `0x7171b3448135ef04`). The decoder applies the
+32-byte sector scale in `sector_rate`, so byte and sector counts keep
+their respective units. The configuration comparison establishes
+register contents only. It provides no new performance or accuracy
+measurements.
 
 ### Outstanding hardware and shutdown checks
 
 Refs [#86](https://github.com/eunomia-bpf/rupti/issues/86). The issue remains
 open for live-GPU SM-per-TPC roll-up calibration, multi-FBP unicast addresses,
-NVLink routing, Tensor utilization percentages and DRAM unit verification.
+NVLink routing, the multi-FBP unicast stride, and NVLink PMM hardware
+calibration. Tensor utilization (metric 5) is supported, and DRAM
+byte versus sector scaling is settled in code by the 32-byte sector
+scale in `sector_rate`. The periodic collector still omits the stall
+percentages, NVLink and L2 hit rate described above, which remain open
+in #86.
 No new live-GPU measurements were taken. The inherited snapshot worker
 can wait indefinitely in `pthread_join` during shutdown. Bounding that
 wait remains a separate follow-up.
@@ -693,7 +700,7 @@ Native x86-64 and QEMU AArch64 runs cover the shared and static C libraries,
 the diamond graph, OpenRM permission and reservation failures, DMA decoding,
 both CUDA 12 and CUDA 13 profiles and both late loading and preloading. Each
 profile supplies [87 versioned CUPTI functions](../tests/abi/cupti.abi).
-The native tests enumerate all 58 PM metric spellings and submit each to
+The native tests enumerate all 83 PM metric spellings and submit each to
 the configuration API. They also exercise subscriber conflicts, callback
 state, per-thread error isolation and attribute size negotiation. A separate
 test links the full static archive.
