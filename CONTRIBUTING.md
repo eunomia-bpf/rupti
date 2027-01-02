@@ -21,8 +21,8 @@
 > never merge your own pull request. Publish a daily engineering audit
 > under `docs/reviews/YYYY-MM-DD/audit.md` (UTC date). Public files
 > must not mention internal tooling, internal paths or hosts, or
-> personal names or e-mail addresses. See `AGENTS.md` for the full
-> pin.
+> personal names or e-mail addresses. See `AGENTS.md` and
+> `docs/user-instruction.md` for the full pin.
 
 ## Pull requests and review
 

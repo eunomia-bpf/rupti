@@ -1,8 +1,8 @@
 # Repository workflow
 
 > Pinned contributor workflow — applies to every change in this
-> repository. Keep this pin and the matching pin at the top of
-> `CONTRIBUTING.md` in sync.
+> repository. Keep this pin and the matching pins at the top of
+> `CONTRIBUTING.md` and in `docs/user-instruction.md` in sync.
 
 ## Issue self-claiming and routing
 
