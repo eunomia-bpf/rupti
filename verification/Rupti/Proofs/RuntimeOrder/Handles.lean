@@ -673,8 +673,8 @@ theorem profiler_worker_sleep_before_catchup :
   requires_of_cut _ _ _ _ (List.range 17 ++ [40, 41, 42, 51]) (by decide +kernel) (by decide +kernel)
 
 theorem profiler_stop_worker_quit_before_join :
-    Requires cupti_profiler_stop_worker 29 "rupti_cupti::ffi::thread_join" "core::sync::atomic::store" :=
-  requires_of_cut _ _ _ _ (List.range 29 ++ [32, 33, 42, 43, 44, 45]) (by decide +kernel) (by decide +kernel)
+    Requires cupti_profiler_stop_worker 30 "rupti_cupti::ffi::thread_join" "core::sync::atomic::store" :=
+  requires_of_cut _ _ _ _ (List.range 30 ++ [33, 34, 43, 44, 45, 46]) (by decide +kernel) (by decide +kernel)
 
 theorem profiler_cleanup_null_checks_before_retry :
     Requires cupti_profiler_cleanup_pm_slot_locked 5 "rupti_cupti::profiler::retry_pending_close" "core::ptr::mut_ptr::is_null" :=
@@ -753,9 +753,9 @@ theorem profiler_shutdown_claim_before_cleanup :
     (by decide +kernel) (by decide +kernel) (by decide +kernel)
 
 theorem profiler_shutdown_claim_before_host_clear :
-    Requires cupti_profiler_profiler_shutdown 20 "core::sync::atomic::store" "core::sync::atomic::swap" :=
+    Requires cupti_profiler_profiler_shutdown 19 "core::sync::atomic::store" "core::sync::atomic::swap" :=
   requires_of_site _ _ _ _ 15 "&(*h).busy"
-    [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32]
+    [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 17, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32]
     (by decide +kernel) (by decide +kernel) (by decide +kernel)
 
 theorem profiler_shutdown_unlock_before_next {trace}
@@ -772,16 +772,20 @@ theorem profiler_shutdown_clear_initialized :
     blockMatches cupti_profiler_profiler_shutdown 2 "core::sync::atomic::store" [3, 32]
       ["_4 = &PROFILER_INITIALIZED", "_3 = &(*_4)", "Ordering::SeqCst", "(move _3, const false, move _5)"] ∧
     blockMatches cupti_profiler_profiler_shutdown 3 "Goto" [14] [] ∧
+    blockMatches cupti_profiler_profiler_shutdown 12 "core::sync::atomic::store" [13, 32]
+      ["_44 = &PROFILER_INITIALIZED", "_43 = &(*_44)", "Ordering::SeqCst", "(move _43, const false, move _45)"] ∧
+    blockMatches cupti_profiler_profiler_shutdown 13 "Goto" [14] [] ∧
     blockMatches cupti_profiler_profiler_shutdown 14 "Return" [] [] := by
   decide +kernel
 
 theorem profiler_shutdown_clear_before_return {trace}
-    (path : Walk cupti_profiler_profiler_shutdown 0 trace 3) :
-    ∃ b ∈ trace, (b.event == "Switch" ||
-      (b.event == "core::sync::atomic::store" && containsOperand "&PROFILER_INITIALIZED" b)) = true :=
-  Flow.precedesBy _ (fun b => b.event == "Switch" ||
-    (b.event == "core::sync::atomic::store" && containsOperand "&PROFILER_INITIALIZED" b))
-    3 [0, 1, 2, 32] (by decide +kernel) path
+    (path : Walk cupti_profiler_profiler_shutdown 0 trace 14) :
+    ∃ b ∈ trace, (b.event == "core::sync::atomic::store" &&
+      containsOperand "&PROFILER_INITIALIZED" b) = true :=
+  Flow.precedesBy _ (fun b => b.event == "core::sync::atomic::store" &&
+    containsOperand "&PROFILER_INITIALIZED" b)
+    14 [0, 1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32]
+    (by decide +kernel) path
 
 theorem profiler_shutdown_retry_guards_part1 :
     let f := cupti_profiler_shutdown_pm_slot_locked
@@ -916,11 +920,10 @@ theorem profiler_cleanup_pc_sampling_first :
       some "rupti_cupti::pc_sampling::pc_sampling_cleanup" := by
   decide +kernel
 
-theorem profiler_cleanup_pc_sampling_before_slots {trace}
-    (path : Walk cupti_profiler_profiler_cleanup 0 trace 4) :
-    ∃ b ∈ trace, (b.event == "Switch" || b.event == "rupti_cupti::pc_sampling::pc_sampling_cleanup") = true :=
-  Flow.precedesBy _ (fun b => b.event == "Switch" || b.event == "rupti_cupti::pc_sampling::pc_sampling_cleanup")
-    4 [0, 1, 3, 38] (by decide +kernel) path
+theorem profiler_cleanup_pc_sampling_before_slots :
+    Requires cupti_profiler_profiler_cleanup 4 "core::array::into_iter"
+      "rupti_cupti::pc_sampling::pc_sampling_cleanup" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 14, 38] (by decide +kernel) (by decide +kernel)
 
 theorem profiler_cleanup_claim_before_slot :
     Requires cupti_profiler_profiler_cleanup 30 "rupti_cupti::profiler::cleanup_pm_slot_locked"
@@ -978,7 +981,7 @@ theorem profiler_cleanup_claim_host_part2 :
 -- dereferences the claimed slot nor calls a cleanup or unlock operation.
 theorem profiler_cleanup_busy_skips_slot :
     let f := cupti_profiler_profiler_cleanup
-    [29, 32, 13, 16, 18, 19, 20, 34, 35].all (fun pc =>
+    [29, 17, 18, 19, 20, 25].all (fun pc =>
       (f.code[pc]?).any fun b =>
         (b.event == "Goto" || b.event == "Switch") && !containsOperand "(*" b = true) := by
   decide +kernel
@@ -1018,9 +1021,9 @@ theorem profiler_cleanup_preserves_first_error :
   by decide +kernel
 
 theorem profiler_cleanup_continues_after_error {trace}
-    (path : Walk cupti_profiler_profiler_cleanup (branchTarget cupti_profiler_profiler_cleanup 33 true) trace 6) :
-    ∃ b ∈ trace, b.event = "Goto" :=
-  Flow.precedes _ _ _ [34, 36] (by decide +kernel) path
+    (path : Walk cupti_profiler_profiler_cleanup (branchTarget cupti_profiler_profiler_cleanup 33 true) trace 12) :
+    ∃ b ∈ trace, b.event = "core::slice::iter::next" :=
+  Flow.precedes _ _ _ [34, 36, 6] (by decide +kernel) path
 
 theorem profiler_cleanup_initialized_only_cleared_on_success :
     let f := cupti_profiler_finish_cleanup

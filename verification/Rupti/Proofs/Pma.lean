@@ -447,7 +447,9 @@ theorem sm0_cpol_controls (v : pma.Variant)
   unfold pma.metric_value
   rcases chip with rfl | rfl | rfl | rfl | rfl <;> simp [pma.watchbus,pma.metric_control] <;> exact ⟨rfl,rfl⟩
 
-theorem periodic_tensor_sum_only :
+-- Periodic metrics 4 (tensor sum), 5 and 2 each map to their own slot masks;
+-- metric 5 is supported, not excluded.
+theorem periodic_metric_slot_masks :
     pma.periodic_metric_slot_mask 4#u32 = ok 2#u32 ∧
     pma.periodic_metric_slot_mask 5#u32 = ok 18#u32 ∧
     pma.periodic_metric_slot_mask 2#u32 = ok 32#u32 := by

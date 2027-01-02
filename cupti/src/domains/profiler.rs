@@ -1450,14 +1450,16 @@ unsafe fn stop_stream(reader: &Reader, device: u32, generation: u64) -> c_int {
 // Keep the backend errno until Disable can distinguish loss from a retryable failure.
 unsafe fn stop_worker(slot: &ProfilerSlot, disabling: bool, unloading: bool) -> c_int {
     let (cfg, ctrl) = unsafe { (&*slot.cfg.get(), &mut *slot.ctrl.get()) };
-    if ctrl.running && ffi::in_fork_child() {
-        // The worker thread does not exist in the child: never join it,
-        // dlclose its inherited pin, or stop the parent's DMA stream.
-        ctrl.running = false;
-        ctrl.worker = 0;
-        ctrl.worker_pin = null_mut();
-        ctrl.stopped = true;
-        ctrl.dma_more = false;
+    if ffi::in_fork_child() {
+        if ctrl.running {
+            // The worker thread does not exist in the child: never join it,
+            // dlclose its inherited pin, or stop the parent's DMA stream.
+            ctrl.running = false;
+            ctrl.worker = 0;
+            ctrl.worker_pin = null_mut();
+            ctrl.stopped = true;
+            ctrl.dma_more = false;
+        }
         return 0;
     }
     if ctrl.running {

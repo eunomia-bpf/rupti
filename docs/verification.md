@@ -8,16 +8,16 @@ by `cfg(charon)`. Both builds call the same reservation, ordering, admission,
 epoch and graph planning functions. The native adapter still issues the
 atomic instructions. Extraction does not translate C, assembly or driver calls.
 
-The build checks **3,321 theorems** across **32,189 audited declarations**.
+The build checks **3,327 theorems** across **32,207 audited declarations**.
 
 - **Executable value semantics** cover **679/679 production functions**
   (**949/949** including 270 generated loop definitions and bodies). All 17
   modules under `src/core/` and the native atomic adapter forbid unsafe code.
 - **Control-flow dominance** covers **2,975 distinct MIR bodies** and
-  **39,734 blocks** across
+  **39,735 blocks** across
   **48/48 production Rust files** under `src/` and `cupti/src/`, including all
   **8 files** in `src/ffi/`. [RuntimeOrder.lean](../verification/Rupti/RuntimeOrder.lean)
-  and its [imported modules](../verification/Rupti/Proofs/RuntimeOrder) contain **1,298** kernel-checked `Requires` claims in **1,296** theorems.
+  and its [imported modules](../verification/Rupti/Proofs/RuntimeOrder) contain **1,304** kernel-checked `Requires` claims in **1,302** theorems.
   Two theorems each cover two device identity checks. These proofs establish
   call ordering at selected OS, FFI, ioctl, atomic, DMA and CUPTI boundaries
   on x86-64 Linux. Branch polarity outside explicit checks, AArch64-specific
@@ -529,8 +529,10 @@ and covered by one set of routes. The host plan checks, owned SetConfig
 and owned sizing with nonzero dependencies apply this condition.
 Duration sizing needs only timestamps.
 `one_tpc_mask` removes bits 1 and 7 without a second TPC.
-`periodic_tensor_sum_only` excludes metric 5 because group 1 has no
-elapsed slot of its own. Bit 5 in the raw mask denotes issued instructions.
+`periodic_metric_slot_masks` maps metric 5 to slot mask 18 (bits 1 and
+4): the periodic image programs the slot 0 + slot 3 combination in a
+single pass, so metric 5 needs no second elapsed word. Bit 5 in the
+raw mask denotes issued instructions.
 `sparse_peripherals` checks the availability mask. The owned collector
 queries OpenRM `FB_GET_INFO_V2` indices `0x19` (FBP count), `0x1a` (FBP mask), `4` (FBPA)
 and `0x22` (LTC). Only count 1 and mask 1 establish the supported
@@ -1012,13 +1014,13 @@ Blank and comment-only lines are excluded.
 | Verified safe Rust modules (`src/core/`) | 11,812 |
 | Native atomic adapter (`src/ffi/atomic.rs`) | 113 |
 | Thin C ABI/OS/ioctl boundary & build script (`src/ffi/`, `src/lib.rs`, `build.rs`) | 2,840 |
-| CUPTI layer, wrapper inputs and build script (`cupti/`) | 23,473 |
+| CUPTI layer, wrapper inputs and build script (`cupti/`) | 23,475 |
 | Public headers | 217 |
-| Total | 38,455 |
+| Total | 38,457 |
 
-The verified core accounts for **30.72%** of production SLOC. The native
-TCB accounts for **26,643 SLOC (69.28%)**, including the 113-line atomic
-adapter and 26,530 SLOC at the FFI/C boundary. The ratio of verified core
+The verified core accounts for **30.71%** of production SLOC. The native
+TCB accounts for **26,645 SLOC (69.29%)**, including the 113-line atomic
+adapter and 26,532 SLOC at the FFI/C boundary. The ratio of verified core
 to FFI/C is 0.445. Rust FFI and CUPTI contain
 **2,134** `unsafe` blocks, zero `transmute` uses and a maximum cyclomatic
 complexity of 20. Counting the core as well gives the same maximum.
@@ -1028,10 +1030,13 @@ complexity of 20. Counting the core as well gives the same maximum.
 Programming scores 14 in `program_rank_ops`. The drain helpers reach 20 in `drain_client_ops`, 16 in
 `drain_batches_ops` and 16 in `drain_span_ops`. Other core drain helpers score at
 most 10. In CUPTI, `drain_dma_samples` scores 18, `pull_dma_samples` 10,
-`stop_worker` 13 and `decode_completion` 8.
+`stop_worker` 11 and `decode_completion` 8.
 Refs [#86](https://github.com/eunomia-bpf/rupti/issues/86). Live-GPU
-SM-per-TPC roll-up calibration, multi-FBP addresses, NVLink routing,
-Tensor utilization percentages and DRAM unit verification remain open.
+SM-per-TPC roll-up calibration, multi-FBP addresses and NVLink routing
+remain open. The multi-FBP unicast stride and NVLink PMM hardware
+calibration are explicitly still open in #86; DRAM byte versus sector
+scaling is settled in code by the 32-byte sector scale in
+`sector_rate`.
 The inherited snapshot worker calls `pthread_join` without a timeout.
 Bounding that shutdown wait remains a follow-up outside these proofs.
 Both x86-64 CUPTI profiles have **66 bytes** of

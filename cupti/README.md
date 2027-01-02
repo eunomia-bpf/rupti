@@ -272,9 +272,9 @@ need their own calling convention and argument forwarding.
 
 ## PM sampling
 
-Host discovery lists ten chip names and 38 base metrics across 23 counters,
+Host discovery lists ten chip names and 46 base metrics across 34 counters,
 six ratios and nine throughput metrics. Combining the returned bases and
-suffixes yields 58 accepted spellings. The longest is 63 bytes. The metric
+suffixes yields 83 accepted spellings. The longest is 72 bytes. The metric
 properties query reports `sector` for `lts__t_sectors.sum` and `percent` for
 `lts__t_sectors.avg.pct_of_peak_sustained_elapsed` and the throughput
 percentages. Strings and tables belong to the library. `cuptiProfilerHostGetMetricProperties` accepts the
@@ -347,8 +347,8 @@ metrics retain their values. Legacy headers lack peak rates, so DRAM and
 LTS throughput percentages evaluate to 0% and the LTS sector rate returns
 27. Vendor images remain incompatible.
 
-Supported metric groups (58 spellings across 41
-formulas, up to 127-byte names):
+Supported metric groups (83 spellings across 22
+formulas, up to 72-byte names):
 
 * `gpu__time_duration.sum` gives the interval between timestamps in
   nanoseconds. `pcie__bytes.sum` adds the read and write words in 64 bits.
@@ -378,13 +378,15 @@ formulas, up to 127-byte names):
 
 This list describes formula discovery. The periodic backend excludes
 NVLink, stall percentages and L2 hit rate even when a formula resolves.
-Tensor utilization (metric 5) is absent from discovery. Both Tensor aliases
-offer only the sum. The 96-byte snapshot holds elapsed cycles for TPC
-group 0, while the Tensor numerator comes from group 1. Snapshot bit 5
-still selects issued instructions.
+Tensor utilization (metric 5) is in discovery and both Tensor aliases
+configure: the periodic image programs the slot 0 + slot 3 combination in
+a single pass, so metric 5 needs no second elapsed word. The 96-byte
+snapshot holds elapsed cycles for TPC group 0, while the Tensor
+numerator comes from group 1. Snapshot bit 5 still selects issued
+instructions.
 
 ConfigAddMetrics and EvaluateToGpuValues return
-`CUPTI_ERROR_NOT_SUPPORTED` (27) for Tensor utilization,
+`CUPTI_ERROR_NOT_SUPPORTED` (27) for
 `sm__throughput.avg.pct_of_peak_sustained_elapsed`,
 `lts__t_sectors_op_read.sum`, `lts__t_sectors_op_write.sum`,
 `dram__sectors_read.sum`, `dram__sectors_write.sum` and the NVLink
@@ -848,20 +850,23 @@ and 15–19 before writing registers.
 
 Refs [#86](https://github.com/eunomia-bpf/rupti/issues/86). The issue remains
 open for multi-pass L2 hit rate and stalls, live-GPU SM-per-TPC roll-up
-calibration, multi-FBP unicast addresses, NVLink routing, Tensor utilization
-percentages and DRAM byte versus sector scaling. The inherited snapshot
-worker uses `pthread_join` without a timeout. Bounding that shutdown wait
-is a separate follow-up.
+calibration, multi-FBP unicast addresses, and NVLink routing. The
+periodic backend scales the 32-byte DRAM sector counters by 32
+(`sector_rate`), so byte versus sector scaling is settled in code; the
+remaining open items are the multi-FBP unicast stride and the NVLink
+PMM hardware calibration. The inherited snapshot worker uses
+`pthread_join` without a timeout. Bounding that shutdown wait is a
+separate follow-up.
 
 The [verification results](../docs/verification.md) cover 679/679 core
 functions (949/949 including 270 loop definitions and bodies), with
-3,321 theorems across 32,189 audited declarations.
-Control-flow checks span 2,975 MIR bodies and 39,734 blocks in 48/48
-Rust files, with 1,298 `Requires` claims in 1,296 theorems.
-The [source budget](../tests/budget.sh) counts 38,455 production
-SLOC. The verified core accounts for 11,812 (30.72%) and the native
-TCB for 26,643 (69.28%). The latter includes 113 atomic adapter SLOC
-and 26,530 FFI/C SLOC (2,840 FFI, 23,473 CUPTI and 217 headers).
+3,327 theorems across 32,207 audited declarations.
+Control-flow checks span 2,975 MIR bodies and 39,735 blocks in 48/48
+Rust files, with 1,304 `Requires` claims in 1,302 theorems.
+The [source budget](../tests/budget.sh) counts 38,457 production
+SLOC. The verified core accounts for 11,812 (30.71%) and the native
+TCB for 26,645 (69.29%). The latter includes 113 atomic adapter SLOC
+and 26,532 FFI/C SLOC (2,840 FFI, 23,475 CUPTI and 217 headers).
 The C ABI exports 62 functions, including all 48 baseline symbols.
 Each CUPTI profile exports 87. Both x86-64 profiles use 66 bytes of
 `PT_TLS` and 26,624 bytes of `.data`.

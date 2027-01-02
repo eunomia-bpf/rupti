@@ -94,18 +94,18 @@ can vary with the linker, sysroot and build directory.
 
 | Check | Result on x86-64 Linux |
 | --- | --- |
-| Byte-identical extraction and proof audit | 3,321 theorems across 32,189 audited declarations |
+| Byte-identical extraction and proof audit | 3,327 theorems across 32,207 audited declarations |
 | Executable value semantics | 679/679 functions and 270/270 loop definitions and bodies (949/949 total) |
-| Control flow | 2,975 distinct MIR bodies and 39,734 blocks from 48/48 Rust files, 1,298 `Requires` claims in 1,296 theorems |
-| Production code | 38,455 SLOC, including 11,812 verified core (30.72%) and 26,643 native TCB (69.28%) |
-| Native code | 26,530 FFI/C SLOC (2,840 FFI, 23,473 CUPTI, 217 headers) and 113 atomic adapter SLOC |
+| Control flow | 2,975 distinct MIR bodies and 39,735 blocks from 48/48 Rust files, 1,304 `Requires` claims in 1,302 theorems |
+| Production code | 38,457 SLOC, including 11,812 verified core (30.71%) and 26,645 native TCB (69.29%) |
+| Native code | 26,532 FFI/C SLOC (2,840 FFI, 23,475 CUPTI, 217 headers) and 113 atomic adapter SLOC |
 | Rust FFI and CUPTI | 2,134 `unsafe` blocks, zero `transmute` uses, maximum cyclomatic complexity 20 |
 | Production Rust cyclomatic complexity | Maximum 20, including 10 for `metric_value`, 14 for `stream_start_slot_ops`, 18 for `start_attempt_ops` and 12 for `discard_stream_backlog_ops` |
 | Rust tests | 57 `cargo test --workspace` test results (53 rupti + 4 rupti-cupti, one filtered subprocess run). All 6 PM tests also pass in release mode. |
 | Partial-provider teardown | 6/6 per CUDA profile, with zero unchecked stops |
 | Negative tests | 883/883 total, including 391/391 C ABI and DMA cases and 246/246 per CUPTI profile (12 and 13) |
 | Pinned exports | 62 collector functions including all 48 baseline names, 87 versioned CUPTI functions per profile |
-| CUPTI discovery | 38 bases, 58 spellings and 41 formulas. The longest name uses 63 bytes before the NUL. |
+| CUPTI discovery | 46 bases, 83 spellings and 22 formulas. The longest name uses 72 bytes before the NUL. |
 | ELF checks | Only `libc.so.6` needed, maximum `GLIBC_2.34`, zero forbidden imports. Both CUPTI profiles use 66 bytes of TLS. Each has 26,624 bytes of `.data` on x86-64 and 26,600 on AArch64. |
 
 The 53 collector tests also passed under Miri with eight integer-to-pointer
@@ -113,7 +113,7 @@ cast warnings in the profiler tests.
 
 For per-module memory, sample `VmHWM` in `/proc/<pid>/status` for each
 compiler process and recheck cached modules with `/usr/bin/time`.
-The largest measured peak was 7.60 GiB. All 82 local `.olean` files
+The largest measured peak was 7.60 GiB. All 81 local `.olean` files
 matched their build traces and recomputed `Lake.computeFileHash` values.
 After the build, `verification/check.sh` replays three original and three
 mutated proof inputs in memory. Each original must pass and each mutation
@@ -546,9 +546,10 @@ NVLink dependency in domain 29 returns status 8. Multi-pass stalls,
 L2 hit rate and separate NVLink units are tracked in [#86](https://github.com/eunomia-bpf/rupti/issues/86).
 The `0x419c0c` (Ada) and `0x42440c` (Hopper and Blackwell) enables and
 unicast address translations are collector setup, outside the per-metric
-mux records. To calibrate DRAM units, resolve `dram__bytes.sum` and `dram__sectors.sum`
-on each discrete chip. They share raw dependencies. Compare periodic
-counts with known transfer sizes on live hardware before inferring units.
+mux records. DRAM byte versus sector scaling is settled in code: the shared raw
+dependencies are 32-byte sector counters scaled by 32 (`sector_rate`),
+and the decoder applies that scale. Live transfer calibration of the
+multi-FBP unicast stride and NVLink PMM routing remains open in #86.
 
 A separate test injects `-ENODEV`, `-EBUSY` and `-EIO` into DMA shutdown through
 the two auto-close exports. All three failures preserve the mapping, streaming

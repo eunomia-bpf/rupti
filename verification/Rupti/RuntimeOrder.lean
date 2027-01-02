@@ -31,9 +31,10 @@ theorem terminal_gap_guard_before_round :
     (List.range 8 ++ List.range' 64 6) (by decide +kernel) (by decide +kernel) (by decide +kernel)
 
 theorem terminal_gap_guard_before_stop :
-    Requires cupti_profiler_stop_worker 22 "rupti_cupti::profiler::stop_stream" "Switch" :=
-  requires_of_site _ _ _ _ 9 "copy (*ctrl).dma_terminal; if move _18"
-    (List.range 10 ++ List.range' 28 18) (by decide +kernel) (by decide +kernel) (by decide +kernel)
+    Requires cupti_profiler_stop_worker 23 "rupti_cupti::profiler::stop_stream" "Switch" :=
+  requires_of_site _ _ _ _ 10 "copy (*ctrl).dma_terminal; if move _18"
+    [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46]
+    (by decide +kernel) (by decide +kernel) (by decide +kernel)
 
 theorem ring_pop_validates_before_ref :
     Requires «rupti_ring_pop» 2 "rupti::ring_ref" "rupti::common::valid" :=
@@ -726,13 +727,10 @@ theorem profiler_select_metrics_valid_before_eval :
     Requires cupti_profiler_select_metrics 61 "rupti::pma::eval_formula" "rupti_cupti::common::valid" :=
   requires_of_cut _ _ _ _ (List.range 18 ++ [71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87]) (by decide +kernel) (by decide +kernel)
 
-theorem profiler_select_metrics_valid_before_copy_out {trace}
-    (path : Walk cupti_profiler_select_metrics 0 trace 80) :
-    ∃ b ∈ trace, (b.event == "rupti_cupti::common::valid" ||
-      b.event == "rupti_cupti::profiler::dependencies") = true :=
-  Flow.precedesBy _ (fun b => b.event == "rupti_cupti::common::valid" ||
-    b.event == "rupti_cupti::profiler::dependencies") 80
-    (List.range 76 ++ [78, 81, 82, 83, 84, 85, 86, 87]) (by decide +kernel) path
+theorem profiler_select_metrics_valid_before_copy_out :
+    Requires cupti_profiler_select_metrics 80 "core::ptr::copy_nonoverlapping"
+      "rupti_cupti::common::valid" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 85, 86, 87] (by decide +kernel) (by decide +kernel)
 
 theorem profiler_select_metrics_dependencies_before_copy :
     Requires cupti_profiler_select_metrics 80 "core::ptr::copy_nonoverlapping" "rupti_cupti::profiler::dependencies" :=

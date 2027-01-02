@@ -230,14 +230,48 @@ theorem profiler_window_dispatch :
   decide +kernel
 
 theorem profiler_lts_window_before_eval {trace}
-    (path : Walk cupti_profiler_select_metrics 42 trace 61) :
+    (path : Walk cupti_profiler_select_metrics
+      (branchTarget cupti_profiler_select_metrics 45 true) trace 61) :
     ∃ b ∈ trace, b.event = "rupti::pma::lts_window_representable" :=
-  Flow.precedes _ _ _ [42] (by decide +kernel) path
+  Flow.precedes _ _ _ [46, 87] (by decide +kernel) path
 
 theorem profiler_dram_window_before_eval {trace}
-    (path : Walk cupti_profiler_select_metrics 53 trace 61) :
+    (path : Walk cupti_profiler_select_metrics
+      (branchTarget cupti_profiler_select_metrics 52 true) trace 61) :
     ∃ b ∈ trace, b.event = "rupti::pma::dram_window_representable" :=
-  Flow.precedes _ _ _ [53] (by decide +kernel) path
+  Flow.precedes _ _ _ [53, 87] (by decide +kernel) path
+
+-- Metric IDs 41 and 56 use the unconditional LTS window check at block 42
+-- (after the `41|56` dispatch at block 34), then reach `eval_formula` at 61.
+-- The dispatch is a three-way Switch, so the two successors are named
+-- directly: ID 41 enters at block 35 and ID 56 at block 38.
+theorem profiler_lts_window_41_before_eval {trace}
+    (path : Walk cupti_profiler_select_metrics 35 trace 61) :
+    ∃ b ∈ trace, (b.event == "rupti::pma::lts_window_representable" ||
+      containsOperand "wrap_risk = const true" b) = true :=
+  Flow.precedesBy _ (fun b => b.event == "rupti::pma::lts_window_representable" ||
+    containsOperand "wrap_risk = const true" b) 61
+    [35, 36, 37, 40, 42, 87] (by decide +kernel) path
+
+theorem profiler_lts_window_56_before_eval {trace}
+    (path : Walk cupti_profiler_select_metrics 38 trace 61) :
+    ∃ b ∈ trace, (b.event == "rupti::pma::lts_window_representable" ||
+      containsOperand "wrap_risk = const true" b) = true :=
+  Flow.precedesBy _ (fun b => b.event == "rupti::pma::lts_window_representable" ||
+    containsOperand "wrap_risk = const true" b) 61
+    [38, 39, 40, 41, 42, 87] (by decide +kernel) path
+
+theorem profiler_lts_window_41_56_dispatch :
+    let f := cupti_profiler_select_metrics
+    blockMatches f 34 "Switch" [35, 38, 44]
+      ["switch copy id -> 41u32: bb35, 56u32: bb38, otherwise: bb44"] ∧
+    blockMatches f 35 "Switch" [36, 37] ["& read SESSION_UNBOUNDED"] ∧
+    blockMatches f 38 "Switch" [39, 41] ["& read SESSION_UNBOUNDED"] ∧
+    blockMatches f 41 "Goto" [42] [] ∧
+    blockMatches f 42 "rupti::pma::lts_window_representable" [43, 87]
+      ["_76 = copy (*header).peak_lts_sps", "_77 = copy elapsed_ns",
+       "_75 = lts_window_representable"] := by
+  decide +kernel
 
 theorem profiler_window_rejection_no_eval_or_copy {trace k}
     (path : Walk cupti_profiler_select_metrics

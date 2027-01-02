@@ -490,9 +490,9 @@ theorem terminal_gap_session_isolation (stopped more : Bool) :
     exact excludes_walk [64, 65, 67, 68] (by decide +kernel) path (by decide +kernel)
 
 theorem terminal_gap_retires_stream {trace k}
-    (path : Walk cupti_profiler_stop_worker (branchTarget cupti_profiler_stop_worker 9 true) trace k) :
+    (path : Walk cupti_profiler_stop_worker (branchTarget cupti_profiler_stop_worker 10 true) trace k) :
     ∀ b ∈ trace, b.event ≠ "rupti_cupti::profiler::stop_stream" :=
-  excludes_walk [27, 42, 43, 44] (by decide +kernel) path (by decide +kernel)
+  excludes_walk [28, 43, 44, 45] (by decide +kernel) path (by decide +kernel)
 
 theorem terminal_gap_initialization :
     blockMatches cupti_profiler_new 2 "Return" [] ["dma_terminal: const false"] ∧
