@@ -3,6 +3,7 @@
 module
 public import Aeneas
 public import CoreModels
+public import Rupti.Extraction.TypesExternal
 @[expose] public section
 open CoreModels Aeneas
 open Aeneas.Std hiding namespace core alloc
@@ -655,7 +656,7 @@ structure hw_stamp.HwCursor where
   dropped : Std.U64
 
 /-- [rupti::pc::Header]
-    Source: 'src/core/pc.rs', lines 4:0-8:1
+    Source: 'src/core/pc.rs', lines 5:0-9:1
     Visibility: public -/
 structure pc.Header where
   len : Std.U32
@@ -663,7 +664,7 @@ structure pc.Header where
   dropped : Bool
 
 /-- [rupti::pc::Sample]
-    Source: 'src/lib.rs', lines 9:32-9:68; this code is generated from a macro invocation at: 'src/core/pc.rs', lines 24:0-26:18
+    Source: 'src/lib.rs', lines 9:32-9:68; this code is generated from a macro invocation at: 'src/core/pc.rs', lines 25:0-27:18
     Visibility: public -/
 structure pc.Sample where
   pc : Std.U64
@@ -673,14 +674,14 @@ structure pc.Sample where
   reason : Std.U8
 
 /-- [rupti::pc::Partial]
-    Source: 'src/lib.rs', lines 9:32-9:68; this code is generated from a macro invocation at: 'src/core/pc.rs', lines 73:0-74:34
+    Source: 'src/lib.rs', lines 9:32-9:68; this code is generated from a macro invocation at: 'src/core/pc.rs', lines 74:0-75:34
     Visibility: public -/
 structure pc.Partial where
   bits : Std.U64
   used : Std.U8
 
 /-- [rupti::pc::Hot]
-    Source: 'src/lib.rs', lines 9:32-9:68; this code is generated from a macro invocation at: 'src/core/pc.rs', lines 133:0-137:45
+    Source: 'src/lib.rs', lines 9:32-9:68; this code is generated from a macro invocation at: 'src/core/pc.rs', lines 134:0-138:45
     Visibility: public -/
 structure pc.Hot where
   pc : Std.U64
@@ -689,6 +690,64 @@ structure pc.Hot where
   error : Std.U64
   active_lanes : Std.U64
   issued_lanes : Std.U64
+
+/-- [rupti::pc::PcBucket]
+    Source: 'src/core/pc.rs', lines 470:0-476:1
+    Visibility: public -/
+structure pc.PcBucket where
+  pc : Std.U64
+  cubin_crc : Std.U64
+  func_idx : Std.U32
+  total : Std.U32
+  stalls : Array Std.U32 12#usize
+
+/-- [rupti::pc_stream::PcStreamState]
+    Source: 'src/core/pc_stream.rs', lines 12:0-24:1
+    Visibility: public -/
+structure pc_stream.PcStreamState where
+  root : profiler_ops.RmIds
+  gpu : Std.I32
+  map_fd : Std.I32
+  mapping : profiler_ops.MapState
+  channel : core.option.Option Std.U32
+  variant : core.option.Option pma.Variant
+  topology : rm_proto.Topology
+  buf_size : Std.U64
+  get : Std.U64
+  streaming : Bool
+  overflow_seen : Bool
+
+/-- Trait declaration: [rupti::pc_stream::PcStreamOs]
+    Source: 'src/core/pc_stream.rs', lines 55:0-80:1
+    Visibility: public -/
+structure pc_stream.PcStreamOs (Self : Type _) where
+  open_device : Self → Std.U32 → RustM ((Std.I32 × profiler_ops.RmIds ×
+    Std.I32 × rm_proto.Topology) × Self)
+  getpagesize : Self → RustM Std.I32
+  pm_open_pc : Self → profiler_ops.RmIds → RustM (Std.I32 × Self)
+  rm_alloc_mem : Self → profiler_ops.RmIds → Std.U32 → Std.U32 →
+    Std.U64 → Std.U64 → Std.U32 → RustM (Std.I32 × Self)
+  pm_start_pc : Self → profiler_ops.RmIds → rm_proto.Stream → RustM
+    (Std.I32 × Self × rm_proto.Stream)
+  pm_stop_pc : Self → profiler_ops.RmIds → Std.U32 → RustM (Std.I32 ×
+    Self)
+  pm_credits : Self → profiler_ops.RmIds → Std.U32 → rm_proto.Topology
+    → RustM (Std.I32 × Self)
+  pc_program : Self → profiler_ops.RmIds → pma.ChipProfile →
+    rm_proto.Topology → RustM (Std.I32 × Self)
+  pc_disarm : Self → profiler_ops.RmIds → pma.ChipProfile → Std.U32 →
+    RustM (Std.I32 × Self)
+  pm_update : Self → profiler_ops.RmIds → rm_proto.Cursor → RustM
+    (Std.I32 × Self × rm_proto.Cursor)
+  rm_map : Self → profiler_ops.RmIds → profiler_ops.MapState → RustM
+    ((Std.I32 × Std.I32) × Self × profiler_ops.MapState)
+  rm_unmap : Self → profiler_ops.RmIds → Std.I32 → profiler_ops.MapState
+    → RustM (Std.I32 × Self × profiler_ops.MapState)
+  rm_free : Self → profiler_ops.RmIds → RustM (Std.I32 × Self)
+  close_fds : Self → Std.I32 → Std.I32 → Std.I32 → RustM Self
+  read_packet : Self → Std.Usize → Std.U64 → RustM (Array Std.U8
+    32#usize)
+  acquire_fence : Self → RustM Self
 
 /-- [rupti::pma::SampleRing]
     Source: 'src/core/pma.rs', lines 503:0-506:1

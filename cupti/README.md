@@ -1,6 +1,6 @@
 # CUDA activity compatibility
 
-Each Linux profile exports 75 versioned CUPTI entry points including the 21 imported by
+Each Linux profile exports 87 versioned CUPTI entry points including the 21 imported by
 PyTorch 2.13 Kineto. It forwards CUDA calls to the installed runtime and driver. The library
 itself has no CUDA or CUPTI dependency.
 
@@ -853,26 +853,26 @@ percentages and DRAM byte versus sector scaling. The inherited snapshot
 worker uses `pthread_join` without a timeout. Bounding that shutdown wait
 is a separate follow-up.
 
-The [verification results](../docs/verification.md) cover 642/642 core
-functions (896/896 including 254 loop definitions and bodies), with
-3,075 theorems across 30,265 audited declarations.
-Control-flow checks span 2,808 MIR bodies and 37,119 blocks in 45/45
-Rust files, with 1,273 `Requires` claims in 1,271 theorems.
-The [source budget](../tests/budget.sh) counts 35,410 production
-SLOC. The verified core accounts for 10,906 (30.80%) and the native
-TCB for 24,504 (69.20%). The latter includes 113 atomic adapter SLOC
-and 24,391 FFI/C SLOC (2,457 FFI, 21,723 CUPTI and 211 headers).
-The C ABI exports 57 functions, including all 48 baseline symbols.
-Each CUPTI profile exports 75. Both x86-64 profiles use 66 bytes of
-`PT_TLS` and 23,808 bytes of `.data`.
-Rust FFI and CUPTI contain 1,927 `unsafe` blocks and zero `transmute` uses.
+The [verification results](../docs/verification.md) cover 675/675 core
+functions (945/945 including 270 loop definitions and bodies), with
+3,259 theorems across 31,717 audited declarations.
+Control-flow checks span 2,968 MIR bodies and 39,413 blocks in 48/48
+Rust files, with 1,297 `Requires` claims in 1,295 theorems.
+The [source budget](../tests/budget.sh) counts 38,326 production
+SLOC. The verified core accounts for 11,725 (30.59%) and the native
+TCB for 26,601 (69.41%). The latter includes 113 atomic adapter SLOC
+and 26,488 FFI/C SLOC (2,840 FFI, 23,431 CUPTI and 217 headers).
+The C ABI exports 62 functions, including all 48 baseline symbols.
+Each CUPTI profile exports 87. Both x86-64 profiles use 66 bytes of
+`PT_TLS` and 26,624 bytes of `.data`.
+Rust FFI and CUPTI contain 2,134 `unsafe` blocks and zero `transmute` uses.
 Maximum cyclomatic complexity across production Rust is 20. In the core, `stream_start_slot_ops`
 scores 14, `start_attempt_ops` scores 18 and `discard_stream_backlog_ops` scores 12.
 
 ## Checks
 
-All 52 collector, 3 CUPTI and 91 standalone OpenRM tests pass.
-The native suites pass 371/371 C ABI and DMA negative cases and 212/212
+All 57 `cargo test --workspace` test results pass (53 rupti + 4 rupti-cupti, one filtered subprocess run).
+The native suites pass 391/391 C ABI and DMA negative cases and 246/246
 cases for each of CUPTI 12 and 13. Each profile also passes six
 partial-provider teardown cases with zero unchecked stops.
 `tests/cupti.sh` runs the two profiles with a simulated driver, exercises

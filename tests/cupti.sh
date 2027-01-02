@@ -62,6 +62,8 @@ int cuDeviceGetCount(int *count) {
 }
 EOF
 compile -DPM_PROVIDER -shared -fPIC tests/cupti/profiler_stream.c -Wl,-soname,librupti.so -o "$dir/pm/librupti.so"
+mkdir -p "$dir/pc"
+compile -DPC_PROVIDER -shared -fPIC tests/cupti/cupti_pc_sampling_test.c -Wl,-soname,librupti.so -o "$dir/pc/librupti.so"
 compile -DPM_CROSS_PROFILE tests/cupti/profiler_stream.c -ldl -o "$dir/cross_profile"
 run LD_LIBRARY_PATH="$dir/pm" "$dir/cross_profile" "$out/libcupti.so.12" "$out/libcupti.so.13"
 run LD_LIBRARY_PATH="$dir/pm" "$dir/cross_profile" "$out/libcupti.so.13"
@@ -116,6 +118,8 @@ for major in 12 13; do
   run LD_LIBRARY_PATH="$dir/generation" "$dir/profiler" generation
   run LD_LIBRARY_PATH="$dir/partial" "$dir/profiler" partial
   run LD_LIBRARY_PATH="$dir/legacy" "$dir/profiler" "$dir/late_peaks.so"
+  compile -DPROFILE=$major tests/cupti/cupti_pc_sampling_test.c -L"$out" -l:libcupti.so.$major -ldl -Wl,-rpath,'$ORIGIN/..' -o "$dir/pc_sampling-$major"
+  run LD_LIBRARY_PATH="$dir/pc" "$dir/pc_sampling-$major"
   readelf -d "$out/libcupti.so.$major" | grep -F 'Library runpath: [$ORIGIN]'
   rm -rf "$dir/sib-$major" "$dir/sym-$major" "$dir/sym-target-$major"
   mkdir -p "$dir/sib-$major" "$dir/sym-$major" "$dir/sym-target-$major"
@@ -167,7 +171,7 @@ for major in 12 13; do
   sed -n "s/^int \(cupti[[:alnum:]_]*\)(.*/\1@@$lib/p" tests/cupti/cupti_test.h | sort > "$dir/expected"
   diff -u "$dir/expected" "$dir/symbols"
   sed "s/MAJOR/$major/" tests/abi/cupti.abi | diff -u - "$dir/symbols"
-  test "$(wc -l < "$dir/symbols")" -eq 75
+  test "$(wc -l < "$dir/symbols")" -eq 87
   nm -D --defined-only "$out/$lib" | awk '$2 == "T" && $3 !~ /^((cu|__cuda|nvtx).*|InitializeInjection(Nvtx2)?)@@libcu(pti|dart)\.so\.|^dlsym@@?GLIBC_(2\.2\.5|2\.17|2\.34)$/ {exit 1}'
   echo "$runtime { global: cuda*; __cuda*; local: *; };" > "$dir/runtime.map"
   compile -DRUNTIME -fPIC -shared tests/cupti/cupti_mock.c -Wl,-soname,"$runtime",--version-script="$dir/runtime.map" -o "$dir/$runtime"

@@ -88,7 +88,7 @@ unsafe fn fn_from_ptr<F: Copy>(ptr: *mut core::ffi::c_void) -> Option<F> {
     }
 }
 
-fn rm_from_ids(id: RmIds) -> Rm {
+pub(super) fn rm_from_ids(id: RmIds) -> Rm {
     Rm {
         fd: id.fd,
         client: id.client,
@@ -97,7 +97,7 @@ fn rm_from_ids(id: RmIds) -> Rm {
     }
 }
 
-fn raw_open_node(path: &[u8]) -> i32 {
+pub(super) fn raw_open_node(path: &[u8]) -> i32 {
     #[cfg(target_arch = "x86_64")]
     const OPENAT: usize = 257;
     #[cfg(target_arch = "aarch64")]
@@ -129,9 +129,9 @@ fn raw_open_node(path: &[u8]) -> i32 {
 
 type CudaDevice = Result<(GetDevAttrFn, i32), i32>;
 
-struct SysCounterOs {
-    now: Option<extern "C" fn() -> u64>,
-    cuda: CudaDevice,
+pub(super) struct SysCounterOs {
+    pub(super) now: Option<extern "C" fn() -> u64>,
+    pub(super) cuda: CudaDevice,
 }
 
 fn cuda_device(lib: *mut core::ffi::c_void, ordinal: u32) -> CudaDevice {
@@ -151,7 +151,7 @@ fn cuda_device(lib: *mut core::ffi::c_void, ordinal: u32) -> CudaDevice {
 }
 
 // Keep one driver reference across PCI discovery and the memory queries.
-fn with_cuda(ordinal: u32, f: impl FnOnce(CudaDevice) -> i32) -> i32 {
+pub(super) fn with_cuda(ordinal: u32, f: impl FnOnce(CudaDevice) -> i32) -> i32 {
     // RTLD_LAZY | RTLD_NOLOAD
     let lib = unsafe { super::rm::dlopen(c"libcuda.so.1".as_ptr(), 5) };
     if lib.is_null() {

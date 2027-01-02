@@ -34,6 +34,8 @@ pub mod graph;
 pub mod hw_stamp;
 #[path = "core/pc.rs"]
 pub mod pc;
+#[path = "core/pc_stream.rs"]
+pub mod pc_stream;
 #[path = "core/pma.rs"]
 pub mod pma;
 #[path = "core/profiler_ops.rs"]
@@ -63,6 +65,9 @@ mod gpu;
 #[cfg(all(feature = "c-abi", not(charon)))]
 #[path = "ffi/graph_ffi.rs"]
 mod graph_ffi;
+#[cfg(all(feature = "c-abi", not(charon)))]
+#[path = "ffi/pc_stream.rs"]
+mod pc_stream_ffi;
 #[cfg(all(feature = "c-abi", not(charon)))]
 #[path = "ffi/profiler.rs"]
 mod profiler;
