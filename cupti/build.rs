@@ -63,6 +63,10 @@ fn main() {
     println!("cargo:rustc-link-lib=c");
 }
 
+// Generate the three C headers consumed by `c/shim.c` into `out`.
+// `build.rs` calls this with `$OUT_DIR`; `cupti/gen-headers` runs the
+// same function into a fixed directory for offline tooling (clang /
+// FlowLean LLVM-IR) that cannot reference a hash-named build output.
 fn generate(out: &std::path::Path) {
     let private = "rupti_graph_release rupti_graph_poll rupti_graph_launch rupti_graph_instantiate rupti_graph_destroy \
         rust_eh_personality rust_cupti_init rust_cupti_shutdown rust_intercept_dlsym \
@@ -206,7 +210,7 @@ int {name}({signature}) {{
                     wrappers.push_str(&format!(
                         r#"static int {thunk}({signature}) {{
     Site *site = &sites[{index}];
-    Fn{index} real = atomic_load_explicit(&site->dispatch, memory_order_acquire);
+    Fn{index} real = __atomic_load_n((void **)&site->dispatch, __ATOMIC_ACQUIRE);
     uint64_t mask = site->mask;
     return mask && begin() ? active{index}(real, mask{forward}) : {direct};
 }}"#
