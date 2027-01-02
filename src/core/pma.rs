@@ -537,20 +537,29 @@ pub fn percentage(events: u32, exposure: u64) -> (u64, u128) {
 }
 
 /// Exact rational rate in events/second over `elapsed_ns`. Zero duration yields
-/// `(0, 1)`. Since `events <= u32::MAX`, `events * 1_000_000_000 < 2^62` and
-/// never overflows `u64`.
-pub fn rate_per_second(events: u32, elapsed_ns: u64) -> (u64, u128) {
+/// `(0, 1)`. The numerator is `u128`: a 32-bit sector count scaled by 32 bytes
+/// and 10^9 ns/s reaches ~1.4e20, past `u64::MAX`.
+pub fn rate_per_second(events: u32, elapsed_ns: u64) -> (u128, u128) {
     if elapsed_ns == 0 {
         (0, 1)
     } else {
-        (events as u64 * 1_000_000_000, elapsed_ns as u128)
+        (events as u128 * 1_000_000_000, elapsed_ns as u128)
+    }
+}
+
+/// Exact rational rate in bytes/second for a 32-byte-sector counter.
+pub fn sector_rate(sectors: u32, elapsed_ns: u64) -> (u128, u128) {
+    if elapsed_ns == 0 {
+        (0, 1)
+    } else {
+        (sectors as u128 * 32 * 1_000_000_000, elapsed_ns as u128)
     }
 }
 
 /// Exact rational average per-partition rate in events/second over `elapsed_ns`,
 /// normalizing by `partitions` (clamped to `>= 1`) with a denominator of at most 96 bits.
 /// Zero duration yields `(0, 1)`.
-pub fn avg_rate_per_second(events: u32, elapsed_ns: u64, partitions: u32) -> (u64, u128) {
+pub fn avg_rate_per_second(events: u32, elapsed_ns: u64, partitions: u32) -> (u128, u128) {
     if elapsed_ns == 0 {
         return (0, 1);
     }
@@ -559,7 +568,7 @@ pub fn avg_rate_per_second(events: u32, elapsed_ns: u64, partitions: u32) -> (u6
     } else {
         partitions as u128
     };
-    (events as u64 * 1_000_000_000, elapsed_ns as u128 * parts)
+    (events as u128 * 1_000_000_000, elapsed_ns as u128 * parts)
 }
 
 /// Values outside the representable range are unavailable.
@@ -614,6 +623,15 @@ pub fn throughput_window_representable(peak_per_sec: u64, elapsed_ns: u64) -> bo
 /// at least four sectors per slice per cycle on every supported SKU.
 pub const LTS_BURST_HEADROOM: u64 = 4;
 
+/// DRAM peak bytes/second against the 32-byte sector counter limit: the
+/// peak sector count (`peak_bps / 32` per second) must fit in `u32::MAX`
+/// sectors over the window, exactly as `throughput_window_representable`
+/// bounds bytes. `d[3]`, `d[9]`, `d[10]` are raw sector counts.
+pub fn dram_window_representable(peak_dram_bps: u64, elapsed_ns: u64) -> bool {
+    peak_dram_bps != 0
+        && (peak_dram_bps as u128) * (elapsed_ns as u128) <= (u32::MAX as u128) * 32 * 1_000_000_000
+}
+
 pub fn lts_window_representable(peak_lts_sps: u64, elapsed_ns: u64) -> bool {
     // Scale the limit so even two maximal u64 inputs fit in u128.
     peak_lts_sps != 0
@@ -621,11 +639,12 @@ pub fn lts_window_representable(peak_lts_sps: u64, elapsed_ns: u64) -> bool {
             <= (u32::MAX as u128) * 1_000_000_000 / (LTS_BURST_HEADROOM as u128)
 }
 
-fn sampled_throughput(count: u32, peak_per_sec: u64, elapsed_ns: u64) -> (u64, u128) {
-    if !throughput_window_representable(peak_per_sec, elapsed_ns) {
+fn sampled_dram_throughput(sectors: u32, peak_bps: u64, elapsed_ns: u64) -> (u128, u128) {
+    if !dram_window_representable(peak_bps, elapsed_ns) {
         return (0, 1);
     }
-    throughput_pct_of_peak(count as u64, peak_per_sec, elapsed_ns)
+    let (num, den) = throughput_pct_of_peak(sectors as u64 * 32, peak_bps, elapsed_ns);
+    (num as u128, den)
 }
 
 /// Floor to 10^-8 percentage points. Even u64::MAX * 10^19 fits in u128.
@@ -643,14 +662,11 @@ pub fn throughput_pct_of_peak(count: u64, peak_per_sec: u64, elapsed_ns: u64) ->
     }
 }
 
-/// A periodic image has one elapsed word (group 0). Tensor cycles
-/// come from group 1, so only their raw sum has a valid plan (#86).
+/// A periodic image has one elapsed word (group 0) and tensor cycles
+/// from group 1; the slot 0 + slot 3 combination programs both banks in
+/// a single pass, so metric 5 is periodic-capable (#86).
 pub fn periodic_metric_slot_mask(metric: u32) -> u32 {
-    if metric == 5 {
-        0
-    } else {
-        metric_slot_mask(metric)
-    }
+    metric_slot_mask(metric)
 }
 
 /// Bitmask of hardware counter slots (`delta[0..20]`) required to evaluate
@@ -684,6 +700,21 @@ pub fn metric_slot_mask(metric: u32) -> u32 {
         32 => 1 << 3,
         33 => 1 << 9,
         34 => 1 << 10,
+        43 => 1 << 1,
+        44 => (1 << 4) | (1 << 6),
+        45 => 1 << 6,
+        46 => 1 << 4,
+        47 => (1 << 13) | (1 << 14),
+        48 => 1 << 3,
+        49 => 1 << 9,
+        50 => 1 << 10,
+        51 => 1 << 2,
+        52 => 1 << 7,
+        53 => 1 << 3,
+        54 => 1 << 9,
+        55 => 1 << 10,
+        56 => 1 << 2,
+        57 => 1 << 7,
         _ => 0,
     }
 }
@@ -695,7 +726,7 @@ pub fn eval_metric(
     peak_warps: u32,
     elapsed_ns: u64,
     sm0_partitions: u32,
-) -> (u64, u128) {
+) -> (u128, u128) {
     eval_metric_with_peaks(metric, d, peak_warps, elapsed_ns, sm0_partitions, 0, 0)
 }
 
@@ -706,6 +737,11 @@ pub fn eval_metric(
 /// `%_of_peak_sustained_elapsed` percentages, 23 is per-partition GPC/SM clock
 /// Hz normalized by `sm0_partitions.max(1)`, and 24..31 are `.sum.per_second`
 /// rates. IDs 31..35 normalize LTS sectors and DRAM total/read/write bytes.
+/// Widen a `(u64, u128)` exact rational to `(u128, u128)`.
+fn widen(v: (u64, u128)) -> (u128, u128) {
+    (v.0 as u128, v.1)
+}
+
 pub fn eval_metric_with_peaks(
     metric: u32,
     d: &[u32; 20],
@@ -714,40 +750,48 @@ pub fn eval_metric_with_peaks(
     sm0_partitions: u32,
     peak_dram_bps: u64,
     peak_lts_sps: u64,
-) -> (u64, u128) {
+) -> (u128, u128) {
     match metric {
-        0 => (d[0] as u64, 1),
-        1 => (d[4] as u64, 1),
-        2 => (d[5] as u64, 1),
-        3 => percentage(d[6], d[0] as u64 * peak_warps as u64),
-        4 => (d[1] as u64, 1),
-        5 => percentage(d[1], d[4] as u64),
-        6 => (d[7] as u64, 1),
-        7 => (d[2] as u64, 1),
-        8 => percentage(d[8], d[2] as u64),
-        9 => (d[3] as u64, 1),
-        10..=15 => (d[(metric - 1) as usize] as u64, 1),
-        16..=20 => percentage(d[(metric - 1) as usize], d[6] as u64),
-        21 => percentage(d[0], d[4] as u64),
-        22 => percentage(d[5], d[4] as u64 * 4),
+        0 => (d[0] as u128, 1),
+        1 => (d[4] as u128, 1),
+        2 => (d[5] as u128, 1),
+        3 => widen(percentage(d[6], d[0] as u64 * peak_warps as u64)),
+        4 => (d[1] as u128, 1),
+        // Tensor watchbus has 4 SMSPs per SM: 4 * elapsed cycles of exposure.
+        5 => widen(percentage(d[1], d[4] as u64 * 4)),
+        6 => (d[7] as u128, 1),
+        7 => (d[2] as u128, 1),
+        8 => widen(percentage(d[8], d[2] as u64)),
+        // d[3], d[9], d[10] are raw 32-byte sector counts.
+        9 => (d[3] as u128 * 32, 1),
+        10 => (d[9] as u128 * 32, 1),
+        11 => (d[10] as u128 * 32, 1),
+        12..=15 => (d[(metric - 1) as usize] as u128, 1),
+        16..=20 => widen(percentage(d[(metric - 1) as usize], d[6] as u64)),
+        21 => widen(percentage(d[0], d[4] as u64)),
+        22 => widen(percentage(d[5], d[4] as u64 * 4)),
         23 => avg_rate_per_second(d[4], elapsed_ns, sm0_partitions),
-        24 => rate_per_second(d[3], elapsed_ns),
-        25 => rate_per_second(d[9], elapsed_ns),
-        26 => rate_per_second(d[10], elapsed_ns),
+        24 => sector_rate(d[3], elapsed_ns),
+        25 => sector_rate(d[9], elapsed_ns),
+        26 => sector_rate(d[10], elapsed_ns),
         27 => rate_per_second(d[11], elapsed_ns),
         28 => rate_per_second(d[12], elapsed_ns),
         29 => rate_per_second(d[13], elapsed_ns),
         30 => rate_per_second(d[14], elapsed_ns),
         31 => {
             if lts_window_representable(peak_lts_sps, elapsed_ns) {
-                throughput_pct_of_peak(d[2] as u64, peak_lts_sps, elapsed_ns)
+                widen(throughput_pct_of_peak(
+                    d[2] as u64,
+                    peak_lts_sps,
+                    elapsed_ns,
+                ))
             } else {
                 (0, 1)
             }
         }
-        32 => sampled_throughput(d[3], peak_dram_bps, elapsed_ns),
-        33 => sampled_throughput(d[9], peak_dram_bps, elapsed_ns),
-        34 => sampled_throughput(d[10], peak_dram_bps, elapsed_ns),
+        32 => sampled_dram_throughput(d[3], peak_dram_bps, elapsed_ns),
+        33 => sampled_dram_throughput(d[9], peak_dram_bps, elapsed_ns),
+        34 => sampled_dram_throughput(d[10], peak_dram_bps, elapsed_ns),
         _ => (0, 1),
     }
 }
@@ -755,12 +799,18 @@ pub fn eval_metric_with_peaks(
 /// Canonical formulas are distinct from the physical counter bitmap in
 /// the wire format. Duration depends only on the sample timestamps.
 #[derive(Clone, Copy)]
+#[cfg_attr(not(charon), derive(Debug, PartialEq, Eq))]
 pub enum Formula {
     Counter(u32),
     Duration,
     PcieTotal,
     ActiveWarps,
     Rate(u32),
+    WarpsAvgElapsed,
+    PcieBytesRate,
+    Sectors(u32),
+    TBytes(u32),
+    TBytesRate(u32),
 }
 
 pub fn formula(id: u32) -> Option<Formula> {
@@ -772,6 +822,21 @@ pub fn formula(id: u32) -> Option<Formula> {
         39 => Some(Formula::Rate(5)),
         40 => Some(Formula::Rate(7)),
         41 => Some(Formula::Rate(2)),
+        43 => Some(Formula::Rate(1)),
+        44 => Some(Formula::WarpsAvgElapsed),
+        45 => Some(Formula::Rate(6)),
+        46 => Some(Formula::Rate(4)),
+        47 => Some(Formula::PcieBytesRate),
+        48 => Some(Formula::Sectors(3)),
+        49 => Some(Formula::Sectors(9)),
+        50 => Some(Formula::Sectors(10)),
+        51 => Some(Formula::TBytes(2)),
+        52 => Some(Formula::TBytes(7)),
+        53 => Some(Formula::Rate(3)),
+        54 => Some(Formula::Rate(9)),
+        55 => Some(Formula::Rate(10)),
+        56 => Some(Formula::TBytesRate(2)),
+        57 => Some(Formula::TBytesRate(7)),
         _ if periodic_metric_slot_mask(id) != 0 => Some(Formula::Counter(id)),
         _ => None,
     }
@@ -792,6 +857,11 @@ pub fn formula_slots(f: Formula) -> u32 {
         Formula::PcieTotal => (1 << 13) | (1 << 14),
         Formula::ActiveWarps => 1 << 6,
         Formula::Rate(slot) if slot < 20 => 1 << slot,
+        Formula::WarpsAvgElapsed => (1 << 4) | (1 << 6),
+        Formula::PcieBytesRate => (1 << 13) | (1 << 14),
+        Formula::Sectors(slot) if slot < 20 => 1 << slot,
+        Formula::TBytes(slot) if slot < 20 => 1 << slot,
+        Formula::TBytesRate(slot) if slot < 20 => 1 << slot,
         _ => 0,
     }
 }
@@ -804,12 +874,23 @@ pub fn eval_formula(
     parts: u32,
     dram: u64,
     lts: u64,
-) -> (u64, u128) {
+) -> (u128, u128) {
     match formula(id) {
-        Some(Formula::Duration) => (ns, 1),
-        Some(Formula::PcieTotal) => (d[13] as u64 + d[14] as u64, 1),
-        Some(Formula::ActiveWarps) => (d[6] as u64, 1),
+        Some(Formula::Duration) => (ns as u128, 1),
+        Some(Formula::PcieTotal) => ((d[13] as u128 + d[14] as u128), 1),
+        Some(Formula::ActiveWarps) => (d[6] as u128, 1),
         Some(Formula::Rate(slot)) if slot < 20 => rate_per_second(d[slot as usize], ns),
+        Some(Formula::WarpsAvgElapsed) => widen(percentage(d[6], d[4] as u64 * peak as u64)),
+        Some(Formula::PcieBytesRate) => {
+            if ns == 0 {
+                (0, 1)
+            } else {
+                ((d[13] as u128 + d[14] as u128) * 1_000_000_000, ns as u128)
+            }
+        }
+        Some(Formula::Sectors(slot)) if slot < 20 => (d[slot as usize] as u128, 1),
+        Some(Formula::TBytes(slot)) if slot < 20 => (d[slot as usize] as u128 * 32, 1),
+        Some(Formula::TBytesRate(slot)) if slot < 20 => sector_rate(d[slot as usize], ns),
         Some(Formula::Counter(metric)) => {
             eval_metric_with_peaks(metric, d, peak, ns, parts, dram, lts)
         }
@@ -1168,17 +1249,21 @@ pub fn pmm_tpc_mux_write(
     local_tpc: u32,
     slot: u32,
 ) -> Option<(u32, u32, u32)> {
-    if gpc >= 63 || local_tpc >= 16 || slot >= 6 {
+    if gpc >= 63 || local_tpc >= 16 || slot >= 8 {
         return None;
     }
-    // Only the first two groups combine independent watchbus fields.
+    // Combo codes combine conflict-free SM_PM_CTRL fields: codes 0 and 1
+    // are the same-bank pairs, codes 6 and 7 the cross-bank pairs whose
+    // banks and selector bytes are disjoint.
     let val = match slot {
         0 => sm_mux(v, 0) | sm_mux(v, 1),
         1 => sm_mux(v, 2) | sm_mux(v, 3),
         2 => sm_mux(v, 5),
         3 => sm_mux(v, 6),
         4 => sm_mux(v, 7),
-        _ => sm_mux(v, 8),
+        5 => sm_mux(v, 8),
+        6 => sm_mux(v, 0) | sm_mux(v, 3),
+        _ => sm_mux(v, 2) | sm_mux(v, 1),
     };
     match v {
         Variant::Gb202 | Variant::Gb20b => Some((
@@ -1236,8 +1321,10 @@ pub fn pmm_stream_tpc_slot(
 }
 
 /// Zero is the unfiltered diagnostic probe. An explicit plan selects one
-/// configuration per physical bank. Slots 0/2 and 1/3 alias, and instruction
-/// and tensor signals require different values of the same selector byte.
+/// configuration per physical bank: slots 0 & 2 conflict on the `sm0`
+/// PMM bank, while slots 1 & 3 conflict on both the `sm1` PMM bank and
+/// `SM_PM_CTRL` byte 1. Only the same-bank pairs conflict, since they
+/// need different values of one selector byte.
 pub fn requested_routes(available: u32, required: u32) -> u32 {
     if required == 0 {
         return available;
@@ -1250,7 +1337,7 @@ pub fn requested_routes(available: u32, required: u32) -> u32 {
         }
         slot += 1;
     }
-    if selected & 3 != 0 && selected & 12 != 0 {
+    if (selected & 5) == 5 || (selected & 10) == 10 {
         return 0;
     }
     selected & available

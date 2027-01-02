@@ -449,7 +449,7 @@ theorem sm0_cpol_controls (v : pma.Variant)
 
 theorem periodic_tensor_sum_only :
     pma.periodic_metric_slot_mask 4#u32 = ok 2#u32 ∧
-    pma.periodic_metric_slot_mask 5#u32 = ok 0#u32 ∧
+    pma.periodic_metric_slot_mask 5#u32 = ok 18#u32 ∧
     pma.periodic_metric_slot_mask 2#u32 = ok 32#u32 := by
   refine ⟨rfl, ?_, rfl⟩
   unfold pma.periodic_metric_slot_mask pma.metric_slot_mask

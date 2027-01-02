@@ -15,9 +15,9 @@ use rupti::cupti_ops::{
     PM_HEADER_SIZE, PM_HEADER_SIZE_V1, PM_MAX_GPUS, PM_MAX_HOSTS, PM_SAMPLE_SIZE,
 };
 use rupti::pma::{
-    chip_supported_mask, eval_formula, formula, formula_bit, formula_slots,
-    lts_window_representable, periodic_mask_feasible, sysclk_cycles_to_ns,
-    throughput_window_representable, SampleRing,
+    chip_supported_mask, dram_window_representable, eval_formula, formula, formula_bit,
+    formula_slots, lts_window_representable, periodic_mask_feasible, sysclk_cycles_to_ns,
+    SampleRing,
 };
 
 use crate::common::{self, SavedErrno};
@@ -89,21 +89,33 @@ static METRICS: [MetricGroup; 3] = [
         c"sm__cycles_active", c"Active SM cycles", c"sm", c"cycle",
             [c".sum" => 0, c".sum.per_second" => 38, c".avg.pct_of_peak_sustained_elapsed" => 21];
         c"sm__cycles_elapsed", c"Elapsed cycles", c"sm", c"cycle",
-            [c".sum" => 1, c".avg.per_second" => 23];
+            [c".sum" => 1, c".avg.per_second" => 23, c".sum.per_second" => 46];
         c"sm__inst_issued", c"Instructions issued", c"sm", c"instruction",
             [c".sum" => 2, c".sum.per_second" => 39];
         c"sm__warps_active", c"Active warps", c"sm", c"warp",
-            [c".avg.pct_of_peak_sustained_active" => 3, c".sum" => 37];
+            [c".avg.pct_of_peak_sustained_active" => 3, c".sum" => 37,
+             c".avg.pct_of_peak_sustained_elapsed" => 44, c".sum.per_second" => 45];
         c"sm__pipe_tensor_cycles_active", c"Active tensor pipeline cycles", c"sm", c"cycle",
-            [c".sum" => 4];
+            [c".sum" => 4, c".sum.per_second" => 43,
+             c".avg.pct_of_peak_sustained_elapsed" => 5];
         c"l1tex__t_sectors", c"L1 texture cache sectors", c"l1tex", c"sector",
             [c".sum" => 6, c".sum.per_second" => 40];
+        c"l1tex__t_bytes", c"L1 texture cache bytes", c"l1tex", c"byte",
+            [c".sum" => 52, c".sum.per_second" => 57];
         c"lts__t_sectors", c"L2 cache sectors", c"lts", c"sector",
             [c".sum" => 7, c".avg.pct_of_peak_sustained_elapsed" => 31, c".sum.per_second" => 41];
+        c"lts__t_bytes", c"L2 cache bytes", c"lts", c"byte",
+            [c".sum" => 51, c".sum.per_second" => 56];
         c"gpu__time_duration", c"Time between sample timestamps", c"gpu", c"nsecond",
-            [c".sum" => 35];
+            [c".sum" => 35, c".avg" => 35];
         c"pcie__bytes", c"PCIe bytes read and written", c"pcie", c"byte",
-            [c".sum" => 36];
+            [c".sum" => 36, c".sum.per_second" => 47];
+        c"dram__sectors", c"DRAM sectors transferred", c"dram", c"sector",
+            [c".sum" => 48, c".sum.per_second" => 53];
+        c"dram__sectors_read", c"DRAM sectors read", c"dram", c"sector",
+            [c".sum" => 49, c".sum.per_second" => 54];
+        c"dram__sectors_write", c"DRAM sectors written", c"dram", c"sector",
+            [c".sum" => 50, c".sum.per_second" => 55];
         c"dram__bytes", c"DRAM bytes transferred", c"dram", c"byte",
             [c".sum" => 9, c".sum.per_second" => 24];
         c"dram__bytes_read", c"DRAM bytes read", c"dram", c"byte",
@@ -119,7 +131,14 @@ static METRICS: [MetricGroup; 3] = [
         c"pcie__write_bytes", c"PCIe bytes written", c"pcie", c"byte",
             [c".sum" => 15, c".sum.per_second" => 30];
         c"sm__pipe_tensor_cycles_active_realtime", c"Active tensor pipeline cycles", c"sm", c"cycle",
-            [c".sum" => 4];
+            [c".sum" => 4, c".sum.per_second" => 43,
+             c".avg.pct_of_peak_sustained_elapsed" => 5];
+        c"dramc__sectors", c"DRAM sectors transferred", c"dram", c"sector",
+            [c".sum" => 48, c".sum.per_second" => 53];
+        c"dramc__sectors_read", c"DRAM sectors read", c"dram", c"sector",
+            [c".sum" => 49, c".sum.per_second" => 54];
+        c"dramc__sectors_write", c"DRAM sectors written", c"dram", c"sector",
+            [c".sum" => 50, c".sum.per_second" => 55];
         c"dramc__bytes", c"DRAM bytes transferred", c"dram", c"byte",
             [c".sum" => 9, c".sum.per_second" => 24];
         c"dramc__bytes_read", c"DRAM bytes read", c"dram", c"byte",
@@ -802,8 +821,8 @@ unsafe fn select_metrics(
             let elapsed_ns = s.end.saturating_sub(s.start);
             // A post-read timestamp cannot bound the interval between polled reads.
             let wrap_risk = match id {
-                31..=34 | 41 if header.session & SESSION_UNBOUNDED != 0 => true,
-                41 => !lts_window_representable(header.peak_lts_sps, elapsed_ns),
+                31..=34 | 41 | 56 if header.session & SESSION_UNBOUNDED != 0 => true,
+                41 | 56 => !lts_window_representable(header.peak_lts_sps, elapsed_ns),
                 // Missing peaks retain the zero percentage for legacy images.
                 31 => {
                     header.peak_lts_sps != 0
@@ -811,7 +830,7 @@ unsafe fn select_metrics(
                 }
                 32..=34 => {
                     header.peak_dram_bps != 0
-                        && !throughput_window_representable(header.peak_dram_bps, elapsed_ns)
+                        && !dram_window_representable(header.peak_dram_bps, elapsed_ns)
                 }
                 _ => false,
             };
@@ -1431,6 +1450,16 @@ unsafe fn stop_stream(reader: &Reader, device: u32, generation: u64) -> c_int {
 // Keep the backend errno until Disable can distinguish loss from a retryable failure.
 unsafe fn stop_worker(slot: &ProfilerSlot, disabling: bool, unloading: bool) -> c_int {
     let (cfg, ctrl) = unsafe { (&*slot.cfg.get(), &mut *slot.ctrl.get()) };
+    if ctrl.running && ffi::in_fork_child() {
+        // The worker thread does not exist in the child: never join it,
+        // dlclose its inherited pin, or stop the parent's DMA stream.
+        ctrl.running = false;
+        ctrl.worker = 0;
+        ctrl.worker_pin = null_mut();
+        ctrl.stopped = true;
+        ctrl.dma_more = false;
+        return 0;
+    }
     if ctrl.running {
         if ctrl.dma_stream {
             // A terminal gap retires this stream even if Stop failed or ran
@@ -1457,6 +1486,9 @@ unsafe fn stop_worker(slot: &ProfilerSlot, disabling: bool, unloading: bool) -> 
             if unsafe { ffi::thread_join(ctrl.worker) } != 0 {
                 return -16;
             }
+            // Clear the handle so a retryable Disable failure never
+            // leaves a stale thread id behind.
+            ctrl.worker = 0;
             // Never recurse into dlclose from the ELF finalizer.
             if !unloading && !ctrl.worker_pin.is_null() {
                 unsafe { ffi::dlclose_handle(ctrl.worker_pin) };
@@ -1577,6 +1609,9 @@ unsafe fn cleanup_pm_slot_locked(p: &ProfilerSlot, unloading: bool) -> c_int {
 
 // Deinitialize already owns every profiler and host slot.
 unsafe fn profiler_cleanup_locked() -> c_int {
+    if ffi::in_fork_child() {
+        return 0;
+    }
     let mut rc = 0;
     for p in &PROFILERS {
         let status = unsafe { cleanup_pm_slot_locked(p, false) };
@@ -1591,6 +1626,9 @@ unsafe fn profiler_cleanup_locked() -> c_int {
 }
 
 pub(crate) fn profiler_cleanup() -> c_int {
+    if ffi::in_fork_child() {
+        return 0;
+    }
     let mut rc = crate::pc_sampling::pc_sampling_cleanup();
     for p in &PROFILERS {
         let status = if p.busy.swap(true, Ordering::AcqRel) {
@@ -1661,6 +1699,10 @@ unsafe fn shutdown_pm_slot_locked(p: &ProfilerSlot) {
 }
 
 pub(crate) fn profiler_shutdown() {
+    if ffi::in_fork_child() {
+        PROFILER_INITIALIZED.store(false, Ordering::SeqCst);
+        return;
+    }
     for p in &PROFILERS {
         if !p.busy.swap(true, Ordering::AcqRel) {
             unsafe { shutdown_pm_slot_locked(p) };
@@ -1756,11 +1798,12 @@ unsafe fn op_metric_properties(_: *const ProfilerSlot, raw: *mut c_void) -> c_in
         return 17;
     };
     let dimension = match variant {
-        Some(3 | 5 | 21 | 31..=34) => c"percent",
-        Some(23 | 38) => c"cycle/second",
+        Some(3 | 5 | 21 | 31..=34 | 44) => c"percent",
+        Some(23 | 38 | 43 | 46) => c"cycle/second",
+        Some(45) => c"warp/second",
         Some(39) => c"instruction/second",
-        Some(40 | 41) => c"sector/second",
-        Some(24..=30) => c"byte/second",
+        Some(40 | 41 | 53..=55) => c"sector/second",
+        Some(24..=30 | 47 | 56 | 57) => c"byte/second",
         _ => metric.dimension,
     };
     unsafe {
@@ -2683,6 +2726,7 @@ unsafe fn run_entry(
     claim: ClaimKind,
     op: unsafe fn(*const ProfilerSlot, *mut c_void) -> c_int,
 ) -> c_int {
+    // check_params_header rejects every profiler call in a fork child.
     if !unsafe { check_params_header(params, align, full_size, min_size) } {
         return 1;
     }
