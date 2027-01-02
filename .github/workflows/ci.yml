@@ -131,3 +131,13 @@ jobs:
           lake exe cache get $(grep -RhE '^(public |meta )*import Mathlib' .lake/packages/aeneas/backends/lean/Aeneas .lake/packages/hax/CoreModels | grep -oE 'Mathlib\.[A-Za-z0-9_.]+' | sort -u)
       - name: Regenerate Rust definitions and check Lean proofs
         run: verification/check.sh
+
+  flowlean:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: eunomia-bpf/flowlean@v0.1.2
+        with:
+          config: verification/flowlean.toml
