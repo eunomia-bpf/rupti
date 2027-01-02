@@ -1,0 +1,35 @@
+# FlowLean LLVM-IR surface for cupti/c/shim.c (sub-slice of #96).
+#
+# Kept separate from flowlean.toml on purpose: in FlowLean v0.6.0 a
+# `[flowlean] llvm_sources` entry replaces the Charon extraction in
+# `all_graphs` (runner.py), so adding it to flowlean.toml would drop
+# the Rust `[[rule]]` set and the `[bind]` multi-crate check. This
+# config is run as a separate FlowLean invocation in CI, after
+# `cupti/gen-headers` has generated the headers shim.c includes.
+#
+# Run locally:
+#   cupti/gen-headers cupti/generated
+#   flowlean check -c verification/flowlean-shim.toml
+
+[flowlean]
+llvm_sources = ["../cupti/c/shim.c"]
+llvm_cflags = [
+  "-std=c11",
+  "-fPIC",
+  "-I../include",
+  "-I../cupti/generated",
+  "-DPROFILE=13",
+]
+
+# Every shim entry wrapper fast-path loads its Site's `bypass` pointer
+# atomically (relaxed, lowered by clang as `monotonic`) before falling
+# back to the slow path. This binds the generated wrappers.h LOAD macro
+# to the LLVM-IR frontend; the target is the first terminator kind in
+# the function, so the fact must hold program-wide, not just in one
+# block.
+[[rule]]
+name = "shim_entry_loads_bypass_atomically"
+kind = "requires_fact"
+fn = "cudaLaunchKernel"
+fact = "atomic:Monotonic"
+target = "Return"

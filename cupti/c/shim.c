@@ -11,7 +11,9 @@
 #include <unistd.h>
 
 #define THREAD_LOCAL static _Thread_local __attribute__((tls_model("initial-exec")))
-#define LOAD(p) atomic_load_explicit(&(p), memory_order_relaxed)
+/* Clang rejects atomic builtins on _Atomic(void *) (gcc accepts them),
+   so load through a void ** alias: same object, same alignment. */
+#define LOAD(p) __atomic_load_n((void **)&(p), __ATOMIC_RELAXED)
 #define STRING_(x) #x
 #define STRING(x) STRING_(x)
 #define RUNTIME "libcudart.so." STRING(PROFILE)

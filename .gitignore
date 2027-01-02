@@ -1,5 +1,8 @@
 /target/
 
+# cupti/gen-headers output
+/cupti/generated/
+
 __pycache__/
 *.pyc
 
