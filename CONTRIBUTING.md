@@ -1,5 +1,29 @@
 # Contributing
 
+> **Pinned contributor workflow.** Work is tracked with standardized,
+> neutral GitHub labels only: `priority:p0` / `priority:p1` /
+> `priority:p2`, `complexity:core` / `complexity:high` /
+> `complexity:medium` / `complexity:low`, `target:*`,
+> `status:ready`, and `status:in-progress`. Prefer `status:ready`
+> issues by priority (`p0` > `p1` > `p2`) in `complexity:low` /
+> `complexity:medium`. If no `complexity:low` / `complexity:medium`
+> issue is ready, claim a clearly scoped sub-slice of a
+> `complexity:high` issue (file or link the sub-slice cleanly) — always
+> skip `complexity:core`. Proactively split oversized
+> `complexity:high` / `complexity:core` issues into clean,
+> independently verifiable `complexity:medium` / `complexity:low`
+> sub-issues. Reviewers may inspect any open pull request or
+> in-progress issue, preempt or take over stalled work, or terminate
+> stalled or low-quality work at any time, always preserving all
+> session logs; yield cleanly to the next `status:ready` item. Use one
+> worktree only and never push directly to `main` — all changes go
+> through pull requests with independent review and green CI, and
+> never merge your own pull request. Publish a daily engineering audit
+> under `docs/reviews/YYYY-MM-DD/audit.md` (UTC date). Public files
+> must not mention internal tooling, internal paths or hosts, or
+> personal names or e-mail addresses. See `AGENTS.md` for the full
+> pin.
+
 ## Pull requests and review
 
 Start a focused branch from `main`. An issue is optional. Use small,
