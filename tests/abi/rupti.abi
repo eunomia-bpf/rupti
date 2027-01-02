@@ -15,6 +15,11 @@ rupti_pc_add
 rupti_pc_packet
 rupti_pc_program
 rupti_pc_program_topology
+rupti_pc_stream_close
+rupti_pc_stream_drain
+rupti_pc_stream_open
+rupti_pc_stream_start
+rupti_pc_stream_stop
 rupti_pm_attach
 rupti_pm_attach_full
 rupti_pm_auto_close

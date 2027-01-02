@@ -3262,3 +3262,250 @@ fn metric_descriptors_cover_valid_slots_and_widen_pcie() {
         (u64::MAX, 1)
     );
 }
+
+#[test]
+fn verified_pc_sampling_core() {
+    use rupti::pc::*;
+    use rupti::pma::Variant;
+
+    // 1. Period validation: 5..=31 only.
+    for p in 0..=40u32 {
+        assert_eq!(pc_sampling_period_valid(p), (5..=31).contains(&p));
+    }
+
+    // 2. Stall reason validation & bit mask construction.
+    for r in 0..=20u32 {
+        let valid = (1..=PC_STALL_REASON_COUNT as u32).contains(&r);
+        assert_eq!(pc_stall_reason_valid(r), valid);
+        assert_eq!(
+            pc_stall_mask_bit(r),
+            if valid { 1u32 << (r - 1) } else { 0 }
+        );
+    }
+    assert_eq!(pc_build_stall_mask(&[]), None);
+    assert_eq!(pc_build_stall_mask(&[0]), None);
+    assert_eq!(pc_build_stall_mask(&[1, 13]), None);
+    assert_eq!(
+        pc_build_stall_mask(&[1, 4, 8, 4]),
+        Some((1 << 0) | (1 << 3) | (1 << 7))
+    );
+    assert_eq!(
+        pc_build_stall_mask(&[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]),
+        Some(PC_STALL_ALL_MASK)
+    );
+
+    // 3. DMA buffer sizing (default, GB100 64 MiB default, min/max clamping, page alignment).
+    assert_eq!(pc_dma_buffer_bytes(0, 4096, false), PC_HW_BUF_DEFAULT);
+    assert_eq!(pc_dma_buffer_bytes(0, 4096, true), PC_HW_BUF_GB100_DEFAULT);
+    assert_eq!(pc_dma_buffer_bytes(1, 4096, false), PC_HW_BUF_MIN);
+    assert_eq!(pc_dma_buffer_bytes(u64::MAX, 4096, false), PC_HW_BUF_MAX);
+    assert_eq!(
+        pc_dma_buffer_bytes(PC_HW_BUF_MIN + 1, 65536, false) % 65536,
+        0
+    );
+    assert!(pc_dma_buffer_bytes(PC_HW_BUF_MIN + 1, 65536, false) > PC_HW_BUF_MIN);
+    assert_eq!(pc_dma_buffer_bytes(PC_HW_BUF_MIN, 0, false) % 4096, 0);
+    // page == 0 short-circuits to the minimum, regardless of request.
+    assert_eq!(pc_dma_buffer_bytes(0, 0, false), PC_HW_BUF_MIN);
+    assert_eq!(pc_dma_buffer_bytes(u64::MAX, 0, true), PC_HW_BUF_MIN);
+    // Oversize or non-dividing page requests stay within [MIN, MAX],
+    // 32-byte aligned.
+    for page in [1u64, 4096, 65536, 1 << 20, (1 << 20) + 1, u64::MAX] {
+        for req in [
+            0u64,
+            1,
+            PC_HW_BUF_MIN + 1,
+            PC_HW_BUF_MAX - 1,
+            PC_HW_BUF_MAX + 1,
+            u64::MAX,
+        ] {
+            let v = pc_dma_buffer_bytes(req, page, false);
+            assert!(
+                (PC_HW_BUF_MIN..=PC_HW_BUF_MAX).contains(&v),
+                "page={page} req={req} v={v}"
+            );
+            assert_eq!(v % 32, 0, "page={page} req={req} v={v}");
+        }
+    }
+
+    // 4. Configuration attribute set/get validation.
+    assert_eq!(pc_validate_attr_set(1, 12, false), 0);
+    assert_eq!(pc_validate_attr_set(1, 4, false), 1);
+    assert_eq!(pc_validate_attr_set(1, 32, false), 1);
+    assert_eq!(pc_validate_attr_set(1, u64::from(u32::MAX) + 1, false), 1);
+    assert_eq!(pc_validate_attr_set(2, 3, true), 0);
+    assert_eq!(pc_validate_attr_set(2, 0, true), 1);
+    assert_eq!(pc_validate_attr_set(2, 3, false), 1);
+    assert_eq!(pc_validate_attr_set(3, PC_SCRATCH_MIN, false), 0);
+    assert_eq!(pc_validate_attr_set(3, PC_SCRATCH_MIN - 1, false), 1);
+    assert_eq!(pc_validate_attr_set(4, PC_HW_BUF_MIN, false), 0);
+    assert_eq!(pc_validate_attr_set(4, PC_HW_BUF_MIN - 1, false), 1);
+    assert_eq!(pc_validate_attr_set(4, PC_HW_BUF_MAX, false), 0);
+    assert_eq!(pc_validate_attr_set(4, PC_HW_BUF_MAX + 1, false), 1);
+    assert_eq!(pc_validate_attr_set(5, PC_MODE_CONTINUOUS as u64, false), 0);
+    assert_eq!(pc_validate_attr_set(5, PC_MODE_SERIALIZED as u64, false), 0);
+    assert_eq!(pc_validate_attr_set(5, 3, false), 1);
+    assert_eq!(pc_validate_attr_set(6, 0, false), 0);
+    assert_eq!(pc_validate_attr_set(6, 1, false), 0);
+    assert_eq!(pc_validate_attr_set(6, 2, false), 1);
+    assert_eq!(pc_validate_attr_set(7, PC_OUTPUT_PARSED as u64, false), 0);
+    assert_eq!(pc_validate_attr_set(7, 2, false), 1);
+    assert_eq!(pc_validate_attr_set(8, 0, true), 0);
+    assert_eq!(pc_validate_attr_set(8, 0, false), 1);
+    assert_eq!(pc_validate_attr_set(9, 0, false), 0);
+    assert_eq!(pc_validate_attr_set(9, PC_SLEEP_MAX, false), 0);
+    assert_eq!(pc_validate_attr_set(9, PC_SLEEP_MAX + 1, false), 1);
+    assert_eq!(pc_validate_attr_set(0, 0, true), 1);
+    assert_eq!(pc_validate_attr_set(10, 0, true), 1);
+
+    for a in 0..=12u32 {
+        let expect = match a {
+            1 | 3 | 4 | 5 | 6 | 9 => 0,
+            2 | 7 | 8 => 7,
+            _ => 1,
+        };
+        assert_eq!(pc_validate_attr_get(a), expect);
+    }
+
+    // 5. Full lifecycle truth table.
+    for enabled in [false, true] {
+        for start_stop in [false, true] {
+            for running in [false, true] {
+                assert_eq!(
+                    pc_lifecycle_op(0, enabled, start_stop, running),
+                    if enabled { 7 } else { 0 }
+                );
+                for op in [1, 3, 6] {
+                    assert_eq!(
+                        pc_lifecycle_op(op, enabled, start_stop, running),
+                        if enabled { 0 } else { 7 }
+                    );
+                }
+                assert_eq!(
+                    pc_lifecycle_op(2, enabled, start_stop, running),
+                    if enabled && !(start_stop && running) {
+                        0
+                    } else {
+                        7
+                    }
+                );
+                assert_eq!(
+                    pc_lifecycle_op(4, enabled, start_stop, running),
+                    if enabled && start_stop && !running {
+                        0
+                    } else {
+                        7
+                    }
+                );
+                assert_eq!(
+                    pc_lifecycle_op(5, enabled, start_stop, running),
+                    if enabled && start_stop && running {
+                        0
+                    } else {
+                        7
+                    }
+                );
+                assert_eq!(pc_lifecycle_op(7, enabled, start_stop, running), 1);
+            }
+        }
+    }
+
+    // 6. Legacy activity period decoding.
+    assert_eq!(pc_activity_period_exp(11, 1, 0), None);
+    assert_eq!(pc_activity_period_exp(12, 1, 0), Some(5));
+    assert_eq!(pc_activity_period_exp(12, 2, 0), Some(8));
+    assert_eq!(pc_activity_period_exp(12, 3, 0), Some(12));
+    assert_eq!(pc_activity_period_exp(12, 4, 0), Some(16));
+    assert_eq!(pc_activity_period_exp(12, 5, 0), Some(20));
+    assert_eq!(pc_activity_period_exp(12, 6, 0), None);
+    assert_eq!(pc_activity_period_exp(16, 0, 14), Some(14));
+    assert_eq!(pc_activity_period_exp(16, 3, 4), None);
+
+    // 7. Pagination planner.
+    assert_eq!(pc_drain_plan(10, 0, 4), (4, 6));
+    assert_eq!(pc_drain_plan(10, 4, 4), (4, 2));
+    assert_eq!(pc_drain_plan(10, 8, 4), (2, 0));
+    assert_eq!(pc_drain_plan(10, 12, 4), (0, 0));
+    assert_eq!(pc_drain_plan(10, 0, 0), (0, 10));
+
+    // 8. Architecture register disarm offsets & Blackwell flag.
+    for v in [
+        Variant::Volta,
+        Variant::Turing,
+        Variant::Ampere,
+        Variant::Ada,
+        Variant::Hopper,
+        Variant::Gb100,
+        Variant::Gb202,
+        Variant::Gb20b,
+    ] {
+        let expect_gr = match v {
+            Variant::Hopper | Variant::Gb100 | Variant::Gb202 | Variant::Gb20b => 0x4243dc,
+            _ => 0x419bdc,
+        };
+        let expect_bw = matches!(v, Variant::Gb100 | Variant::Gb202 | Variant::Gb20b);
+        assert_eq!(pc_disarm_gr_offset(v), expect_gr);
+        assert_eq!(pc_is_blackwell(v), expect_bw);
+    }
+
+    // 9. Errno -> CUptiResult mapping.
+    assert_eq!(pc_status_from_errno(0), 0);
+    assert_eq!(pc_status_from_errno(-13), 35);
+    assert_eq!(pc_status_from_errno(-16), 26);
+    assert_eq!(pc_status_from_errno(-12), 8);
+    assert_eq!(pc_status_from_errno(-22), 1);
+    assert_eq!(pc_status_from_errno(-19), 27);
+    assert_eq!(pc_status_from_errno(-95), 27);
+    assert_eq!(pc_status_from_errno(-5), 9);
+
+    // 10. Open-addressed bucket table & filtering.
+    assert_eq!(pc_bucket_slot(0x1000, 0, 0), 0);
+    let mut buckets = [PcBucket::default(); 8];
+    assert_eq!(pc_bucket_record(&mut [], 0x100, 1, PC_STALL_ALL_MASK), 0);
+    assert_eq!(pc_bucket_record(&mut buckets, 0, 1, PC_STALL_ALL_MASK), 0);
+    assert_eq!(
+        pc_bucket_record(&mut buckets, 0x100, 0, PC_STALL_ALL_MASK),
+        0
+    );
+    assert_eq!(
+        pc_bucket_record(&mut buckets, 0x100, 13, PC_STALL_ALL_MASK),
+        0
+    );
+    // Filtered-out stall reason returns 0 and does not allocate a bucket.
+    assert_eq!(pc_bucket_record(&mut buckets, 0x100, 2, 1 << 0), 0);
+    // Insert & accumulate: both a new bucket and an existing one return
+    // PC_RECORD_STORED.
+    assert_eq!(
+        pc_bucket_record(&mut buckets, 0x1000, 1, PC_STALL_ALL_MASK),
+        PC_RECORD_STORED
+    );
+    assert_eq!(
+        pc_bucket_record(&mut buckets, 0x1000, 4, PC_STALL_ALL_MASK),
+        PC_RECORD_STORED
+    );
+    assert_eq!(
+        pc_bucket_record(&mut buckets, 0x1000, 4, PC_STALL_ALL_MASK),
+        PC_RECORD_STORED
+    );
+    let b = buckets.iter().find(|b| b.pc == 0x1000).unwrap();
+    assert_eq!(b.total, 3);
+    assert_eq!(b.stalls[0], 1);
+    assert_eq!(b.stalls[3], 2);
+    // Fill all 8 slots, then 9th unique PC returns PC_RECORD_DROPPED
+    // cleanly without panicking (probe limit exhausted).
+    for k in 1..8u64 {
+        assert_eq!(
+            pc_bucket_record(&mut buckets, 0x2000 + k * 0x10, 1, PC_STALL_ALL_MASK),
+            PC_RECORD_STORED
+        );
+    }
+    assert_eq!(
+        pc_bucket_record(&mut buckets, 0x9990, 1, PC_STALL_ALL_MASK),
+        PC_RECORD_DROPPED
+    );
+
+    // 11. 64-bit FNV-1a cubin CRC.
+    assert_eq!(pc_cubin_crc(&[]), 0xcbf2_9ce4_8422_2325);
+    assert_eq!(pc_cubin_crc(b"123456789"), 0x06d5_5739_23c6_cdfc);
+    assert_ne!(pc_cubin_crc(b"kernel_a"), pc_cubin_crc(b"kernel_b"));
+}

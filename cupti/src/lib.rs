@@ -65,6 +65,8 @@ mod loader;
 mod metadata;
 #[path = "domains/nvtx.rs"]
 mod nvtx;
+#[path = "domains/pc_sampling.rs"]
+mod pc_sampling;
 #[path = "runtime/periodic.rs"]
 mod periodic;
 #[path = "domains/profiler.rs"]

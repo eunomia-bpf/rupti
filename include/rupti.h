@@ -210,6 +210,12 @@ typedef enum {
 } rupti_stall;
 int rupti_pc_add(rupti_hot *, size_t, uint64_t pc, uint64_t key, uint64_t samples, uint64_t active,
                  uint64_t issued);
+int rupti_pc_stream_open(uint32_t ordinal, size_t hw_buffer_bytes);
+int rupti_pc_stream_start(uint32_t ordinal);
+int rupti_pc_stream_drain(uint32_t ordinal, rupti_pc *out, size_t max_out, size_t *count_out,
+                          uint64_t *dropped_out, int *overflow_out);
+int rupti_pc_stream_stop(uint32_t ordinal);
+int rupti_pc_stream_close(uint32_t ordinal);
 typedef struct {
     uint32_t get, put;
     uint64_t count, dropped, var_dropped;

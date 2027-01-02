@@ -1,3 +1,4 @@
+cuptiActivityConfigurePCSampling@@libcupti.so.MAJOR
 cuptiActivityDisable@@libcupti.so.MAJOR
 cuptiActivityDisableContext@@libcupti.so.MAJOR
 cuptiActivityEnable@@libcupti.so.MAJOR
@@ -30,6 +31,7 @@ cuptiFinalize@@libcupti.so.MAJOR
 cuptiGetCallbackName@@libcupti.so.MAJOR
 cuptiGetCallbackState@@libcupti.so.MAJOR
 cuptiGetContextId@@libcupti.so.MAJOR
+cuptiGetCubinCrc@@libcupti.so.MAJOR
 cuptiGetDeviceId@@libcupti.so.MAJOR
 cuptiGetErrorMessage@@libcupti.so.MAJOR
 cuptiGetGraphExecId@@libcupti.so.MAJOR
@@ -42,6 +44,15 @@ cuptiGetStreamIdEx@@libcupti.so.MAJOR
 cuptiGetThreadIdType@@libcupti.so.MAJOR
 cuptiGetTimestamp@@libcupti.so.MAJOR
 cuptiGetVersion@@libcupti.so.MAJOR
+cuptiPCSamplingDisable@@libcupti.so.MAJOR
+cuptiPCSamplingEnable@@libcupti.so.MAJOR
+cuptiPCSamplingGetConfigurationAttribute@@libcupti.so.MAJOR
+cuptiPCSamplingGetData@@libcupti.so.MAJOR
+cuptiPCSamplingGetNumStallReasons@@libcupti.so.MAJOR
+cuptiPCSamplingGetStallReasons@@libcupti.so.MAJOR
+cuptiPCSamplingSetConfigurationAttribute@@libcupti.so.MAJOR
+cuptiPCSamplingStart@@libcupti.so.MAJOR
+cuptiPCSamplingStop@@libcupti.so.MAJOR
 cuptiPmSamplingCounterDataGetSampleInfo@@libcupti.so.MAJOR
 cuptiPmSamplingCounterDataImageInitialize@@libcupti.so.MAJOR
 cuptiPmSamplingDecodeData@@libcupti.so.MAJOR
@@ -68,6 +79,7 @@ cuptiProfilerHostGetSubMetrics@@libcupti.so.MAJOR
 cuptiProfilerHostGetSupportedChips@@libcupti.so.MAJOR
 cuptiProfilerHostInitialize@@libcupti.so.MAJOR
 cuptiProfilerInitialize@@libcupti.so.MAJOR
+cuptiRegisterComputeCrcCallback@@libcupti.so.MAJOR
 cuptiSetThreadIdType@@libcupti.so.MAJOR
 cuptiSubscribe@@libcupti.so.MAJOR
 cuptiSubscribe_v2@@libcupti.so.MAJOR
