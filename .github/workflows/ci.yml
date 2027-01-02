@@ -141,3 +141,16 @@ jobs:
       - uses: eunomia-bpf/flowlean@v0.1.2
         with:
           config: verification/flowlean.toml
+
+  # Compiled-ELF asm-check for libcupti.so.13, kept separate from the
+  # Rust `check` above: the ELF build is slow and a failing asm-check
+  # must not mask the other verification jobs.
+  flowlean-asm:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: eunomia-bpf/flowlean@v0.1.2
+        with:
+          config: verification/flowlean-asm.toml

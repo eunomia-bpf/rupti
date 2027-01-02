@@ -1,0 +1,20 @@
+# FlowLean ELF asm-check surface for the built libcupti.so.13
+# (sub-slice of #97; see #107).
+#
+# Kept separate from flowlean.toml and flowlean-shim.toml: the ELF
+# build (`cupti/build.sh`) is slow, and a failing asm-check must not
+# mask the Rust `check` / shim LLVM-IR jobs. `build_cmd` runs first
+# (relative to this file's directory, i.e. the repo root via
+# `build_cwd`), then FlowLean runs `asm-check` on the produced ELF.
+#
+# Run locally:
+#   flowlean check -c verification/flowlean-asm.toml
+
+[asm]
+build_cmd = ["sh", "cupti/build.sh"]
+build_cwd = ".."
+elfs = ["../target/release/librupti_cupti.so.13"]
+# Default-on in FlowLean v0.6.0; stated explicitly so the CI surface
+# cannot silently relax. Forbidden traps default to `ud2` / `int3`
+# on x86-64 and are left implicit.
+require_cfi = true
