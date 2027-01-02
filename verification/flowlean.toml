@@ -115,3 +115,21 @@ kind = "requires"
 fn = "rupti::atomic::store_word"
 before = "rupti::atomic::order"
 target = "core::sync::atomic::store"
+
+# 100% code binding (mandatory, default-ON): every production Rust
+# function in both workspace crates must have extracted Charon
+# coverage, and every `unsafe {` / `asm!` block must carry an
+# `unsafe:*` / `asm:` fact in its enclosing function's coverage.
+# Feature / `charon` cfg filtering follows the extraction below:
+# items compiled out of an extraction (e.g. `rupti_probe`,
+# `not(charon)` panic handlers) are not required.
+[bind]
+roots = ["../src", "../cupti/src"]
+target_os = "linux"
+target_arch = "x86_64"
+disabled_cfgs = ["rupti_probe"]
+aeneas_modules = ["Rupti/Extraction/Funs.lean"]
+cargo_args = [
+  ["--locked", "-p", "rupti", "--lib", "--features", "std,c-abi"],
+  ["--locked", "-p", "rupti-cupti", "--lib", "--release"],
+]
