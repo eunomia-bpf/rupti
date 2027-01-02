@@ -1,0 +1,31 @@
+#!/bin/sh
+# Generate cupti/c/shim.c's headers (private.h, sites.h, wrappers.h) into a
+# fixed, deterministic directory so offline tooling (clang, FlowLean
+# LLVM-IR) can reference them with a stable -I path, without depending on
+# the hash-named OUT_DIR of a prior `cargo build`.
+#
+# Usage: cupti/gen-headers [DIR]   (default: cupti/generated)
+# Then:  clang -O1 -std=c11 -fPIC -DPROFILE=13 -Iinclude -I<DIR> \
+#          -S -emit-llvm -o shim.ll cupti/c/shim.c
+set -eu
+cd "$(dirname "$0")/.."
+out=${1:-cupti/generated}
+mkdir -p "$out"
+# Run the same `generate` used by build.rs, with `main` replaced by a
+# one-shot entry point writing into $out. `include_str!("c/apis")` is
+# relative to the copied file, so keep the copy next to `c/` instead.
+mkdir -p "$out/.gen"
+cp -f cupti/build.rs "$out/.gen/build.rs"
+cp -rf cupti/c "$out/.gen/c"
+python3 - "$out/.gen/build.rs" "$out" <<'EOF'
+import json, sys
+src, out = sys.argv[1], sys.argv[2]
+text = open(src).read()
+start, end = text.index("fn main()"), text.index("fn generate")
+text = "#![allow(unused_imports)]\n" + text[:start] + "fn main() {\n    generate(std::path::Path::new(" + json.dumps(out) + "));\n}\n" + text[end:]
+open(src, "w").write(text)
+EOF
+rustc --edition 2021 -O "$out/.gen/build.rs" -o "$out/.gen/gen-headers"
+"$out/.gen/gen-headers"
+rm -rf "$out/.gen"
+echo "wrote $out/private.h $out/sites.h $out/wrappers.h"
