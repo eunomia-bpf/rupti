@@ -272,7 +272,7 @@ need their own calling convention and argument forwarding.
 
 ## PM sampling
 
-Host discovery lists ten chip names and 46 base metrics across 34 counters,
+Host discovery lists ten chip names and 46 base metrics across 31 counters,
 six ratios and nine throughput metrics. Combining the returned bases and
 suffixes yields 83 accepted spellings. The longest is 72 bytes. The metric
 properties query reports `sector` for `lts__t_sectors.sum` and `percent` for
@@ -347,33 +347,37 @@ metrics retain their values. Legacy headers lack peak rates, so DRAM and
 LTS throughput percentages evaluate to 0% and the LTS sector rate returns
 27. Vendor images remain incompatible.
 
-Supported metric groups (83 spellings across 22
+Supported metric groups (83 spellings across 57
 formulas, up to 72-byte names):
 
-* `gpu__time_duration.sum` gives the interval between timestamps in
-  nanoseconds. `pcie__bytes.sum` adds the read and write words in 64 bits.
-  `sm__warps_active.sum` returns the accumulated active warps. The
-  `.sum.per_second` suffix is also available for `sm__cycles_active`,
-  `sm__inst_issued`, `l1tex__t_sectors` and `lts__t_sectors`.
-* SM compute & issue: `sm__cycles_active.sum`,
-  `sm__cycles_active.avg.pct_of_peak_sustained_elapsed`,
-  `sm__cycles_elapsed.sum`, `sm__cycles_elapsed.avg.per_second`,
+* SM cycles and issue: `sm__cycles_active{.sum,.sum.per_second,.avg.pct_of_peak_sustained_elapsed}`,
+  `sm__cycles_elapsed{.sum,.avg.per_second,.sum.per_second}`,
   `gpc__cycles_elapsed.avg.per_second` (normalized by the number of `SM0`
-  partitions aggregated in each sample), `sm__inst_issued.sum`,
-  `sm__issue_active.avg.pct_of_peak_sustained_elapsed`,
-  `sm__warps_active.avg.pct_of_peak_sustained_active`,
-  `sm__pipe_tensor_cycles_active.sum` and
-  `sm__pipe_tensor_cycles_active_realtime.sum`.
-* Cache & memory: `l1tex__t_sectors.sum`, `lts__t_sectors.sum`,
-  `lts__t_sector_hit_rate.pct`, and `dram__`/`dramc__`
-  `{bytes,bytes_read,bytes_write}{.sum,.sum.per_second}`.
-  The suffix `.avg.pct_of_peak_sustained_elapsed` also applies to
-  `lts__{t_sectors,throughput,t_sector_throughput}` and to
-  `{dram,dramc}__{throughput,read_throughput,write_throughput}`.
-* Interconnect & warp stalls: `{nvlrx,nvltx}__bytes{.sum,.sum.per_second}`,
-  `[PCI.TriageCompute.]pcie__{read,write}_bytes{.sum,.sum.per_second}`, and the
-  five `smsp__warp_issue_stalled_*_per_warp_active.pct` reasons
-  (`long_scoreboard`, `wait`, `barrier`, `short_scoreboard`,
+  partitions aggregated in each sample), `sm__inst_issued{.sum,.sum.per_second}`,
+  `sm__issue_active.avg.pct_of_peak_sustained_elapsed` and
+  `sm__warps_active{.avg.pct_of_peak_sustained_active,.sum,.avg.pct_of_peak_sustained_elapsed,.sum.per_second}`.
+* Tensor and SM timing: `sm__pipe_tensor_cycles_active{.sum,.sum.per_second,.avg.pct_of_peak_sustained_elapsed}`
+  and its `sm__pipe_tensor_cycles_active_realtime` alias with the same
+  three suffixes, plus `gpu__time_duration{.sum,.avg}`.
+* Cache: `l1tex__t_sectors{.sum,.sum.per_second}`, `l1tex__t_bytes{.sum,.sum.per_second}`,
+  `lts__t_sectors{.sum,.avg.pct_of_peak_sustained_elapsed,.sum.per_second}`,
+  `lts__t_bytes{.sum,.sum.per_second}` and `lts__t_sector_hit_rate.pct`.
+* DRAM: `dram__sectors{.sum,.sum.per_second}`,
+  `dram__sectors_read{.sum,.sum.per_second}`,
+  `dram__sectors_write{.sum,.sum.per_second}` and
+  `dram__bytes{.sum,.sum.per_second}`, `dram__bytes_read{.sum,.sum.per_second}`,
+  `dram__bytes_write{.sum,.sum.per_second}`, each also spelled with the
+  `dramc__` prefix.
+* Interconnect: `pcie__bytes{.sum,.sum.per_second}`,
+  `pcie__read_bytes{.sum,.sum.per_second}`,
+  `pcie__write_bytes{.sum,.sum.per_second}` (also spelled
+  `[PCI.TriageCompute.]pcie__{read,write}_bytes`), and
+  `{nvlrx,nvltx}__bytes{.sum,.sum.per_second}`.
+* Peak percentages: `lts__throughput.avg.pct_of_peak_sustained_elapsed`,
+  `lts__t_sector_throughput.avg.pct_of_peak_sustained_elapsed` and
+  `{dram,dramc}__{throughput,read_throughput,write_throughput}.avg.pct_of_peak_sustained_elapsed`.
+* Warp stalls: the five `smsp__warp_issue_stalled_*_per_warp_active.pct`
+  reasons (`long_scoreboard`, `wait`, `barrier`, `short_scoreboard`,
   `math_pipe_throttle`).
 
 This list describes formula discovery. The periodic backend excludes
@@ -388,8 +392,7 @@ instructions.
 ConfigAddMetrics and EvaluateToGpuValues return
 `CUPTI_ERROR_NOT_SUPPORTED` (27) for
 `sm__throughput.avg.pct_of_peak_sustained_elapsed`,
-`lts__t_sectors_op_read.sum`, `lts__t_sectors_op_write.sum`,
-`dram__sectors_read.sum`, `dram__sectors_write.sum` and the NVLink
+`lts__t_sectors_op_read.sum`, `lts__t_sectors_op_write.sum` and the NVLink
 RX and TX throughput percentages. A failed evaluation leaves the
 output array untouched. The [configuration comparisons](../docs/results.md#periodic-counter-configuration)
 explain which counter inputs and unit conversions remain unresolved.
@@ -826,9 +829,12 @@ the mask against the units that armed successfully.
 | GB20B | `0xf7` | None | No |
 
 The masks describe individual capabilities. A nonzero request programs
-one profile across all active TPCs. The active/elapsed/warps and issued
-banks conflict with the L1/Tensor profile. Mixing those profiles returns
-status 27. The legacy zero-mask start retains diagnostic routing.
+one profile across all active TPCs. The SM slots share two PMM banks:
+combo code 6 pairs slot 0 with slot 3 and combo code 7 pairs slot 2
+with slot 1, so those cross-bank pairs program in one pass. Only
+same-bank pairs conflict: slot 0 with slot 2 and slot 1 with slot 3.
+The active/elapsed/warps and issued banks conflict with the L1/Tensor
+profile. Mixing those profiles returns status 27. The legacy zero-mask start retains diagnostic routing.
 Tags may interleave within a trigger. The collector checks the sequence,
 per-tag packet counts and 32-bit interval totals before publication.
 The packet format cannot identify two same-tag packets from the same

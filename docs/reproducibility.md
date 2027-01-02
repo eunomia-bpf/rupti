@@ -105,7 +105,7 @@ can vary with the linker, sysroot and build directory.
 | Partial-provider teardown | 6/6 per CUDA profile, with zero unchecked stops |
 | Negative tests | 883/883 total, including 391/391 C ABI and DMA cases and 246/246 per CUPTI profile (12 and 13) |
 | Pinned exports | 62 collector functions including all 48 baseline names, 87 versioned CUPTI functions per profile |
-| CUPTI discovery | 46 bases, 83 spellings and 22 formulas. The longest name uses 72 bytes before the NUL. |
+| CUPTI discovery | 46 bases, 83 spellings and 57 formulas. The longest name uses 72 bytes before the NUL. |
 | ELF checks | Only `libc.so.6` needed, maximum `GLIBC_2.34`, zero forbidden imports. Both CUPTI profiles use 66 bytes of TLS. Each has 26,624 bytes of `.data` on x86-64 and 26,600 on AArch64. |
 
 The 53 collector tests also passed under Miri with eight integer-to-pointer
@@ -531,7 +531,8 @@ record on each non-Ada chip. Without images it uses fixed expected
 values. On Ada the mock checks the actual
 unicast writes and that the selector alias `0x419b04` stays untouched.
 The snapshot has no separate elapsed word for group 1. Both Tensor
-percentage aliases are excluded pending [#86](https://github.com/eunomia-bpf/rupti/issues/86).
+percentage aliases configure in one pass through the slot 0 + slot 3
+combination, so metric 5 needs no second elapsed word.
 
 For other signals, initialize the CUDA 13.0 metrics evaluator separately
 for each chip. Resolve `l1tex__t_sectors.sum` and each

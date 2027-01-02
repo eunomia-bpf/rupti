@@ -86,19 +86,20 @@ prove scheduler progress, every thread interleaving or hardware completion.
 
 The [sampling proofs](../verification/Rupti/Proofs/Sampling.lean) cover
 DRAM and LTS peak rates, counter selection and percentage arithmetic.
-Both guards require a nonzero rate. For DRAM, `throughput_window_representable_exact`
-checks `peak × elapsed_ns ≤ (2³² − 1) × 10⁹` at the physical wire rate.
-For LTS, `lts_window_representable_exact` proves the stricter test with
-`peak × 4 × elapsed_ns` on the left. Dividing the fixed limit by four
-keeps the product within 128 bits for all 64-bit inputs.
-`lts_window_representable_sound` proves that every count up to 400% of
-sustained throughput fits in 32 bits in an accepted window. This guarantee
-assumes bursts stay within 4× sustained throughput. Formula 31 uses the sustained
-rate for normalization. Formulas 32–34 use the DRAM rate. Missing peaks
-yield 0% for DMA and v1 images. Formula 41 requires a nonzero LTS peak
-even on v1 images. Without that bound, CUPTI returns 27 before copying
-any values. The 96-byte full snapshot
-and 104-byte sample retain 32-bit counters, so DRAM wraps at 4 GiB.
+Both guards require a nonzero rate. For DRAM, `dram_window_representable_exact`
+checks `peak × elapsed_ns ≤ (2³² − 1) × 32 × 10⁹`; the 32-byte sector
+scale gives a 128 GiB wrap bound. For LTS, `lts_window_representable_exact`
+proves the stricter test with `peak × 4 × elapsed_ns` on the left. Dividing
+the fixed limit by four keeps the product within 128 bits for all 64-bit
+inputs. `lts_window_representable_sound` proves that every count up to 400%
+of sustained throughput fits in 32 bits in an accepted window. This guarantee
+assumes bursts stay within 4× sustained throughput. Formula 31 uses the
+sustained rate for normalization. Formulas 32–34 use the DRAM rate. Missing
+peaks yield 0% for DMA and v1 images. Formulas 41
+(`lts__t_sectors.sum.per_second`) and 56 (`lts__t_bytes.sum.per_second`)
+share the nonzero LTS peak and wrap gate even on v1 images. Without that
+bound, CUPTI returns 27 before copying any values. The 96-byte full snapshot
+and 104-byte sample retain 32-bit counters, so DRAM wraps at 128 GiB.
 
 For a window above its bound, `eval_metric_with_peaks` returns `(0, 1)`
 for the affected throughput metrics. CUPTI checks the window before
@@ -316,7 +317,7 @@ reloads that reuse the profiler table address and serial number.
 Bit 31 marks borrowed polling.
 Separate register and PTIMER reads can understate the counter interval
 if the first timestamp is delayed. Borrowed sessions skip peak queries
-and store zero rates. For IDs 31–34 and 41 the flag sets the wrap risk before
+and store zero rates. For IDs 31–34, 41 and 56 the flag sets the wrap risk before
 the rate checks. The rejection path returns 27 without evaluating that
 metric or copying any results. Legacy v1 readers supply a zero tag.
 
@@ -1030,7 +1031,7 @@ complexity of 20. Counting the core as well gives the same maximum.
 Programming scores 14 in `program_rank_ops`. The drain helpers reach 20 in `drain_client_ops`, 16 in
 `drain_batches_ops` and 16 in `drain_span_ops`. Other core drain helpers score at
 most 10. In CUPTI, `drain_dma_samples` scores 18, `pull_dma_samples` 10,
-`stop_worker` 11 and `decode_completion` 8.
+`stop_worker` 15 and `decode_completion` 8.
 Refs [#86](https://github.com/eunomia-bpf/rupti/issues/86). Live-GPU
 SM-per-TPC roll-up calibration, multi-FBP addresses and NVLink routing
 remain open. The multi-FBP unicast stride and NVLink PMM hardware

@@ -153,7 +153,8 @@ GB20B need both `0x86` and `0x8b` mux passes for long scoreboard.
 The periodic collector therefore omits all five percentages (bits
 15–19), NVLink (11–12) and L2 hit rate (8), whose hit selector
 conflicts with total sectors. [#86](https://github.com/eunomia-bpf/rupti/issues/86)
-tracks these, Tensor utilization and device-wide aggregation. The two-TPC masks are
+tracks these and device-wide aggregation. Tensor utilization (metric 5) is
+supported. The two-TPC masks are
 `0x66ff` on AD102/AD103, GH100, GB100/GB110 and GB202 and `0xf7` on GB20B.
 A single TPC removes bits 1 and 7, leaving `0x667d` and `0x75`.
 These are upper bounds. Owned collectors query active FBP, FBPA and LTC
@@ -168,11 +169,11 @@ integrated GB20B. Start rejects unsupported requests before register writes.
 
 On GH100, GB100, GB110 and GB202, both `dram__bytes.sum` and
 `dram__sectors.sum` resolve to the same two raw dependencies
-(`0xe42e76f09e2bbb05`, `0x7171b3448135ef04`). The decoder currently
-passes the raw event counts through unchanged. Establishing their
-byte versus sector scale still requires a known-size transfer on live hardware.
-The configuration comparison establishes register contents
-only. It provides no new performance or accuracy measurements.
+(`0xe42e76f09e2bbb05`, `0x7171b3448135ef04`). The decoder applies the
+32-byte sector scale in `sector_rate`, so byte and sector counts keep
+their respective units. The configuration comparison establishes
+register contents only. It provides no new performance or accuracy
+measurements.
 
 ### Outstanding hardware and shutdown checks
 
@@ -181,7 +182,9 @@ open for live-GPU SM-per-TPC roll-up calibration, multi-FBP unicast addresses,
 NVLink routing, the multi-FBP unicast stride, and NVLink PMM hardware
 calibration. Tensor utilization (metric 5) is supported, and DRAM
 byte versus sector scaling is settled in code by the 32-byte sector
-scale in `sector_rate`.
+scale in `sector_rate`. The periodic collector still omits the stall
+percentages, NVLink and L2 hit rate described above, which remain open
+in #86.
 No new live-GPU measurements were taken. The inherited snapshot worker
 can wait indefinitely in `pthread_join` during shutdown. Bounding that
 wait remains a separate follow-up.

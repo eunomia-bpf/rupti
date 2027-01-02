@@ -938,7 +938,7 @@ theorem profiler_cleanup_claim_profiler_part1 :
     blockMatches f 7 "Switch" [8, 27, 37] ["@discriminant(_7)", "1isize: bb27"] ∧
     blockMatches f 27 "core::sync::atomic::swap" [28, 38]
       ["p = copy (_7 as variant Option::Some)", "_14 = &(*p).busy", "Ordering::AcqRel",
-       "_15 = core::sync::atomic", "(move _14, const true, move _15)"] ∧
+       "_13 = core::sync::atomic", "(move _14, const true, move _15)"] ∧
     blockMatches f 28 "Switch" [29, 30] ["if move _13"] := by
   decide +kernel
 
@@ -981,7 +981,7 @@ theorem profiler_cleanup_claim_host_part2 :
 -- dereferences the claimed slot nor calls a cleanup or unlock operation.
 theorem profiler_cleanup_busy_skips_slot :
     let f := cupti_profiler_profiler_cleanup
-    [29, 17, 18, 19, 20, 25].all (fun pc =>
+    [29, 33, 34, 35, 36, 17, 18, 19, 20, 25].all (fun pc =>
       (f.code[pc]?).any fun b =>
         (b.event == "Goto" || b.event == "Switch") && !containsOperand "(*" b = true) := by
   decide +kernel
@@ -1021,9 +1021,9 @@ theorem profiler_cleanup_preserves_first_error :
   by decide +kernel
 
 theorem profiler_cleanup_continues_after_error {trace}
-    (path : Walk cupti_profiler_profiler_cleanup (branchTarget cupti_profiler_profiler_cleanup 33 true) trace 12) :
+    (path : Walk cupti_profiler_profiler_cleanup 33 trace 12) :
     ∃ b ∈ trace, b.event = "core::slice::iter::next" :=
-  Flow.precedes _ _ _ [34, 36, 6] (by decide +kernel) path
+  Flow.precedes _ _ _ [33, 34, 35, 36, 6] (by decide +kernel) path
 
 theorem profiler_cleanup_initialized_only_cleared_on_success :
     let f := cupti_profiler_finish_cleanup
