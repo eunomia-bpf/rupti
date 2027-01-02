@@ -94,11 +94,11 @@ can vary with the linker, sysroot and build directory.
 
 | Check | Result on x86-64 Linux |
 | --- | --- |
-| Byte-identical extraction and proof audit | 3,259 theorems across 31,717 audited declarations |
-| Executable value semantics | 675/675 functions and 270/270 loop definitions and bodies (945/945 total) |
-| Control flow | 2,968 distinct MIR bodies and 39,413 blocks from 48/48 Rust files, 1,297 `Requires` claims in 1,295 theorems |
-| Production code | 38,326 SLOC, including 11,725 verified core (30.59%) and 26,601 native TCB (69.41%) |
-| Native code | 26,488 FFI/C SLOC (2,840 FFI, 23,431 CUPTI, 217 headers) and 113 atomic adapter SLOC |
+| Byte-identical extraction and proof audit | 3,321 theorems across 32,189 audited declarations |
+| Executable value semantics | 679/679 functions and 270/270 loop definitions and bodies (949/949 total) |
+| Control flow | 2,975 distinct MIR bodies and 39,734 blocks from 48/48 Rust files, 1,298 `Requires` claims in 1,296 theorems |
+| Production code | 38,455 SLOC, including 11,812 verified core (30.72%) and 26,643 native TCB (69.28%) |
+| Native code | 26,530 FFI/C SLOC (2,840 FFI, 23,473 CUPTI, 217 headers) and 113 atomic adapter SLOC |
 | Rust FFI and CUPTI | 2,134 `unsafe` blocks, zero `transmute` uses, maximum cyclomatic complexity 20 |
 | Production Rust cyclomatic complexity | Maximum 20, including 10 for `metric_value`, 14 for `stream_start_slot_ops`, 18 for `start_attempt_ops` and 12 for `discard_stream_backlog_ops` |
 | Rust tests | 57 `cargo test --workspace` test results (53 rupti + 4 rupti-cupti, one filtered subprocess run). All 6 PM tests also pass in release mode. |
@@ -113,7 +113,7 @@ cast warnings in the profiler tests.
 
 For per-module memory, sample `VmHWM` in `/proc/<pid>/status` for each
 compiler process and recheck cached modules with `/usr/bin/time`.
-The largest measured peak was 7.60 GiB. All 80 local `.olean` files
+The largest measured peak was 7.60 GiB. All 82 local `.olean` files
 matched their build traces and recomputed `Lake.computeFileHash` values.
 After the build, `verification/check.sh` replays three original and three
 mutated proof inputs in memory. Each original must pass and each mutation

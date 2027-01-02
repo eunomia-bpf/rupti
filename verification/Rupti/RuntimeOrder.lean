@@ -12,6 +12,7 @@ import Rupti.Proofs.RuntimeOrder.Metrics
 import Rupti.Proofs.RuntimeOrder.Handles
 import Rupti.Proofs.RuntimeOrder.ActivityConfig
 import Rupti.Proofs.RuntimeOrder.PcSampling
+import Rupti.Proofs.RuntimeOrder.ForkGuards
 
 namespace Flow.RuntimeOrder
 
@@ -30,9 +31,9 @@ theorem terminal_gap_guard_before_round :
     (List.range 8 ++ List.range' 64 6) (by decide +kernel) (by decide +kernel) (by decide +kernel)
 
 theorem terminal_gap_guard_before_stop :
-    Requires cupti_profiler_stop_worker 17 "rupti_cupti::profiler::stop_stream" "Switch" :=
-  requires_of_site _ _ _ _ 4 "copy (*ctrl).dma_terminal; if move _15"
-    (List.range 5 ++ List.range' 23 17) (by decide +kernel) (by decide +kernel) (by decide +kernel)
+    Requires cupti_profiler_stop_worker 22 "rupti_cupti::profiler::stop_stream" "Switch" :=
+  requires_of_site _ _ _ _ 9 "copy (*ctrl).dma_terminal; if move _18"
+    (List.range 10 ++ List.range' 28 18) (by decide +kernel) (by decide +kernel) (by decide +kernel)
 
 theorem ring_pop_validates_before_ref :
     Requires «rupti_ring_pop» 2 "rupti::ring_ref" "rupti::common::valid" :=
@@ -711,27 +712,31 @@ theorem profiler_read_sample_offset_before_read :
 
 theorem profiler_select_metrics_valid_before_read_cstr :
     Requires cupti_profiler_select_metrics 19 "rupti_cupti::profiler::read_cstr_bounded" "rupti_cupti::common::valid" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 81, 82] (by decide +kernel) (by decide +kernel)
+  requires_of_cut _ _ _ _ (List.range 18 ++ [71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87]) (by decide +kernel) (by decide +kernel)
 
 theorem profiler_select_metrics_valid_before_formula :
     Requires cupti_profiler_select_metrics 24 "rupti::pma::formula_bit" "rupti_cupti::common::valid" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 81, 82] (by decide +kernel) (by decide +kernel)
+  requires_of_cut _ _ _ _ (List.range 18 ++ [67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87]) (by decide +kernel) (by decide +kernel)
 
 theorem profiler_select_metrics_formula_before_eval :
-    Requires cupti_profiler_select_metrics 57 "rupti::pma::eval_formula" "rupti::pma::formula_bit" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83] (by decide +kernel) (by decide +kernel)
+    Requires cupti_profiler_select_metrics 61 "rupti::pma::eval_formula" "rupti::pma::formula_bit" :=
+  requires_of_cut _ _ _ _ (List.range 25 ++ List.range' 62 26) (by decide +kernel) (by decide +kernel)
 
 theorem profiler_select_metrics_valid_before_eval :
-    Requires cupti_profiler_select_metrics 57 "rupti::pma::eval_formula" "rupti_cupti::common::valid" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 81, 82] (by decide +kernel) (by decide +kernel)
+    Requires cupti_profiler_select_metrics 61 "rupti::pma::eval_formula" "rupti_cupti::common::valid" :=
+  requires_of_cut _ _ _ _ (List.range 18 ++ [71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87]) (by decide +kernel) (by decide +kernel)
 
-theorem profiler_select_metrics_valid_before_copy_out :
-    Requires cupti_profiler_select_metrics 76 "core::ptr::copy_nonoverlapping" "rupti_cupti::common::valid" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 81, 82] (by decide +kernel) (by decide +kernel)
+theorem profiler_select_metrics_valid_before_copy_out {trace}
+    (path : Walk cupti_profiler_select_metrics 0 trace 80) :
+    ∃ b ∈ trace, (b.event == "rupti_cupti::common::valid" ||
+      b.event == "rupti_cupti::profiler::dependencies") = true :=
+  Flow.precedesBy _ (fun b => b.event == "rupti_cupti::common::valid" ||
+    b.event == "rupti_cupti::profiler::dependencies") 80
+    (List.range 76 ++ [78, 81, 82, 83, 84, 85, 86, 87]) (by decide +kernel) path
 
 theorem profiler_select_metrics_dependencies_before_copy :
-    Requires cupti_profiler_select_metrics 76 "core::ptr::copy_nonoverlapping" "rupti_cupti::profiler::dependencies" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 74, 78, 79, 80, 81, 82, 83] (by decide +kernel) (by decide +kernel)
+    Requires cupti_profiler_select_metrics 80 "core::ptr::copy_nonoverlapping" "rupti_cupti::profiler::dependencies" :=
+  requires_of_site _ _ _ _ 75 "dependencies<'423>(move _117)" (List.range 76 ++ [78, 82, 83, 84, 85, 86, 87]) (by decide +kernel) (by decide +kernel) (by decide +kernel)
 
 theorem profiler_host_init_name_before_deref :
     Requires cupti_profiler_op_host_init 8 "Switch" "rupti_cupti::common::valid" :=
@@ -4503,8 +4508,8 @@ theorem sub_metrics_lookup_before_output :
   requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 17, 18, 19, 20, 21, 22, 23] (by decide +kernel) (by decide +kernel)
 
 theorem metric_properties_bounded_name_before_output :
-    Requires cupti_profiler_op_metric_properties 21 "core::ffi::c_str::as_ptr" "rupti_cupti::profiler::read_cstr_bounded" :=
-  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 30, 31, 32] (by decide +kernel) (by decide +kernel)
+    Requires cupti_profiler_op_metric_properties 24 "core::ffi::c_str::as_ptr" "rupti_cupti::profiler::read_cstr_bounded" :=
+  requires_of_cut _ _ _ _ [0, 1, 2, 3, 4, 5, 32, 33, 34, 35] (by decide +kernel) (by decide +kernel)
 
 theorem max_metrics_validate_before_chip :
     Requires cupti_profiler_op_max_metrics 8 "rupti_cupti::profiler::supported_chip" "rupti::cupti_ops::profiler_type_valid" :=

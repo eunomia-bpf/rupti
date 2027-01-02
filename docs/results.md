@@ -29,13 +29,13 @@ to any later revision.
 
 | Check | Result |
 | --- | --- |
-| Lean audit | 3,259 theorems across 31,717 audited declarations. Zero proof holes. Only `propext`, `Classical.choice` and `Quot.sound` were allowed. |
+| Lean audit | 3,321 theorems across 32,189 audited declarations. Zero proof holes. Only `propext`, `Classical.choice` and `Quot.sound` were allowed. |
 | Extraction and mutation tests | The generated files matched byte for byte. All three original proofs passed and all three mutations were rejected. |
-| Module checks | All 80 compiled module hashes matched. The largest observed peak RSS was 7,967,956 KiB (7.60 GiB) for `RuntimeOrder/Ownership.lean`. The two activity configuration modules used 2,855,648 KiB (core) and 5,302,784 KiB (runtime). |
-| Extracted functions | 675/675 production, 945/945 including 270 loop definitions and bodies |
-| Control flow | 2,968 MIR bodies and 39,413 blocks across 48/48 Rust files, 1,297 `Requires` claims in 1,295 theorems |
-| Production code | 38,326 SLOC, including 11,725 verified core (30.59%) and 26,601 native TCB (69.41%) |
-| Native code | 26,488 FFI/C SLOC (2,840 FFI, 23,431 CUPTI, 217 headers) and 113 atomic adapter SLOC |
+| Module checks | All 82 compiled module hashes matched. The largest observed peak RSS was 7,967,956 KiB (7.60 GiB) for `RuntimeOrder/Ownership.lean`. The two activity configuration modules used 2,855,648 KiB (core) and 5,302,784 KiB (runtime). |
+| Extracted functions | 679/679 production, 949/949 including 270 loop definitions and bodies |
+| Control flow | 2,975 MIR bodies and 39,734 blocks across 48/48 Rust files, 1,298 `Requires` claims in 1,296 theorems |
+| Production code | 38,455 SLOC, including 11,812 verified core (30.72%) and 26,643 native TCB (69.28%) |
+| Native code | 26,530 FFI/C SLOC (2,840 FFI, 23,473 CUPTI, 217 headers) and 113 atomic adapter SLOC |
 | Rust FFI and CUPTI | 2,134 `unsafe` blocks, zero `transmute` uses, maximum cyclomatic complexity 20 |
 | Production Rust cyclomatic complexity | Maximum 20, including 10 for `metric_value`, 14 for `stream_start_slot_ops`, 18 for `start_attempt_ops` and 12 for `discard_stream_backlog_ops` |
 | Rust tests | 57 `cargo test --workspace` test results passed (53 rupti + 4 rupti-cupti, one filtered subprocess run). All 6 PM tests also passed in release mode. |

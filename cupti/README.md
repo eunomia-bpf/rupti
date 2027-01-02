@@ -853,15 +853,15 @@ percentages and DRAM byte versus sector scaling. The inherited snapshot
 worker uses `pthread_join` without a timeout. Bounding that shutdown wait
 is a separate follow-up.
 
-The [verification results](../docs/verification.md) cover 675/675 core
-functions (945/945 including 270 loop definitions and bodies), with
-3,259 theorems across 31,717 audited declarations.
-Control-flow checks span 2,968 MIR bodies and 39,413 blocks in 48/48
-Rust files, with 1,297 `Requires` claims in 1,295 theorems.
-The [source budget](../tests/budget.sh) counts 38,326 production
-SLOC. The verified core accounts for 11,725 (30.59%) and the native
-TCB for 26,601 (69.41%). The latter includes 113 atomic adapter SLOC
-and 26,488 FFI/C SLOC (2,840 FFI, 23,431 CUPTI and 217 headers).
+The [verification results](../docs/verification.md) cover 679/679 core
+functions (949/949 including 270 loop definitions and bodies), with
+3,321 theorems across 32,189 audited declarations.
+Control-flow checks span 2,975 MIR bodies and 39,734 blocks in 48/48
+Rust files, with 1,298 `Requires` claims in 1,296 theorems.
+The [source budget](../tests/budget.sh) counts 38,455 production
+SLOC. The verified core accounts for 11,812 (30.72%) and the native
+TCB for 26,643 (69.28%). The latter includes 113 atomic adapter SLOC
+and 26,530 FFI/C SLOC (2,840 FFI, 23,473 CUPTI and 217 headers).
 The C ABI exports 62 functions, including all 48 baseline symbols.
 Each CUPTI profile exports 87. Both x86-64 profiles use 66 bytes of
 `PT_TLS` and 26,624 bytes of `.data`.
